@@ -118,8 +118,14 @@ export function openSaasDb(dbPath = resolveDefaultDbPath()) {
   const setIfMissing = db.prepare(
     "INSERT OR IGNORE INTO admin_settings(key, value) VALUES (?, ?)"
   );
-  const initialPasscode = process.env.LAWYOURS_ADMIN_PASSCODE || "lawyours-admin-2026";
-  setIfMissing.run("admin_passcode_hash", hashPasscode(initialPasscode));
+  const envPasscode = String(process.env.LAWYOURS_ADMIN_PASSCODE || "").trim();
+  if (envPasscode) {
+    db.prepare(
+      "INSERT INTO admin_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run("admin_passcode_hash", hashPasscode(envPasscode));
+  } else {
+    setIfMissing.run("admin_passcode_hash", hashPasscode("lawyours-admin-2026"));
+  }
   setIfMissing.run("openrouter_api_key", process.env.OPENROUTER_API_KEY || "");
   setIfMissing.run("zdr_enforced", "true");
 
