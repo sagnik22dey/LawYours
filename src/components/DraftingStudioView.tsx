@@ -1,0 +1,1380 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCheck,
+  CloudUpload,
+  Copy,
+  Download,
+  FilePlus2,
+  FileText,
+  FolderCheck,
+  Hash,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Save,
+  Send,
+  Sparkles,
+  SpellCheck2,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import {
+  CaseDraftRecord,
+  CaseRecord,
+  ConsentStatus,
+  GoogleAuthStatus,
+  GrammarCheckResult,
+  GrammarIssue,
+  TemplateDetail,
+  TemplateSummary,
+  assistDraft,
+  autoFillTemplate,
+  checkDraftGrammar,
+  deleteCaseDraft,
+  exportWithDialog,
+  getConsentStatus,
+  getTemplate,
+  isTauriRuntime,
+  listTemplates,
+  saveCaseDraft,
+  saveDraftExportToVault,
+  uploadGeneratedToDrive,
+} from "../lib/tauri";
+import {
+  VOICE_LANGUAGES,
+  VoiceSessionHandle,
+  startHybridVoiceCapture,
+} from "../lib/voice";
+
+interface DraftingStudioViewProps {
+  activeCase: CaseRecord | null;
+  drafts: CaseDraftRecord[];
+  initialDraft: CaseDraftRecord | null;
+  googleAuth: GoogleAuthStatus | null;
+  onRefreshDrafts: () => Promise<void>;
+  onRefreshDocuments: () => Promise<void>;
+  onNavigatePrivacy: () => void;
+  onNotify: (msg: string) => void;
+}
+
+interface AssistantTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  engine?: string;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  constitutional: "Constitutional & Writs",
+  criminal_family: "Criminal & Family",
+  civil: "Civil, Consumer & Arbitration",
+  contracts: "Contracts, Deeds & Wills",
+  general: "General Chamber & Affidavits",
+};
+
+function isPreviewCenteredHeader(line: string, idx: number): boolean {
+  const upper = line.trim().toUpperCase();
+  if (!upper) {
+    return false;
+  }
+  if (
+    idx <= 2 &&
+    (upper.startsWith("IN THE COURT OF") ||
+      upper.startsWith("IN THE HON'BLE") ||
+      upper.startsWith("IN THE SUPREME COURT") ||
+      upper.startsWith("IN THE HIGH COURT") ||
+      upper.startsWith("BEFORE THE") ||
+      upper.startsWith("BEFORE:") ||
+      upper.endsWith("JURISDICTION") ||
+      upper.startsWith("DEMAND NOTICE UNDER") ||
+      upper === "LEGAL NOTICE" ||
+      upper === "NON-DISCLOSURE AGREEMENT" ||
+      upper === "(BILATERAL / MUTUAL)" ||
+      upper === "SERVICE AGREEMENT" ||
+      upper === "LEAVE AND LICENSE AGREEMENT" ||
+      upper === "LEASE DEED" ||
+      upper === "EMPLOYMENT CONTRACT" ||
+      upper === "PARTNERSHIP DEED" ||
+      upper === "SALE DEED" ||
+      upper === "GIFT DEED" ||
+      upper === "MEMORANDUM OF UNDERSTANDING" ||
+      upper === "LAST WILL AND TESTAMENT" ||
+      upper === "INDEMNITY BOND" ||
+      upper === "MEMO OF APPEARANCE" ||
+      upper === "AFFIDAVIT" ||
+      upper === "VAKALATNAMA" ||
+      upper === "CONSENT LETTER")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isPreviewBoldLine(line: string): boolean {
+  const lower = line.trim().toLowerCase();
+  const prefixes = [
+    "anticipatory bail application no.",
+    "bail application no.",
+    "criminal miscellaneous petition no.",
+    "criminal revision no.",
+    "criminal appeal no.",
+    "complaint case no.",
+    "matrimonial suit no.",
+    "misc. case no.",
+    "maintenance case no.",
+    "writ petition",
+    "special leave petition",
+    "title suit no.",
+    "execution petition no.",
+    "consumer complaint no.",
+    "caveat petition no.",
+    "application no.",
+    "case no.",
+    "in the matter of",
+    "prayer:",
+    "verification",
+    "affidavit:",
+    "schedule of property",
+    "recitals",
+    "terms and conditions",
+    "grounds of appeal:",
+    "grounds:",
+    "witnesses:",
+    "in witness whereof",
+  ];
+  return prefixes.some((p) => lower.startsWith(p));
+}
+
+function renderTokensInLine(line: string) {
+  return line.split(/(\{\{[a-zA-Z0-9_]+\}\})/g).map((part, i) => {
+    if (part.startsWith("{{") && part.endsWith("}}")) {
+      return (
+        <span
+          key={i}
+          style={{
+            background: "#fef3c7",
+            border: "1px solid #f59e0b",
+            borderRadius: "3px",
+            padding: "0 4px",
+            fontFamily: "var(--font-mono)",
+            fontSize: "13px",
+            color: "#92400e",
+          }}
+        >
+          {part}
+        </span>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+/**
+ * Provides a 3-pane drafting studio with built-in masked Indian legal templates, line-numbered preview, hybrid voice assistant, and spelling & grammar checking.
+ */
+export function DraftingStudioView({
+  activeCase,
+  drafts,
+  initialDraft,
+  googleAuth,
+  onRefreshDrafts,
+  onRefreshDocuments,
+  onNavigatePrivacy,
+  onNotify,
+}: DraftingStudioViewProps) {
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("bail_438");
+  const [templateFilter, setTemplateFilter] = useState("");
+  const [detail, setDetail] = useState<TemplateDetail | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [matchedFields, setMatchedFields] = useState<string[]>([]);
+  const [customBody, setCustomBody] = useState<string | null>(null);
+  const [previousBody, setPreviousBody] = useState<string | null>(null);
+  const [highlightMode, setHighlightMode] = useState(true);
+  const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const [selectedLineNumber, setSelectedLineNumber] = useState<number | null>(null);
+  const [lastExportPath, setLastExportPath] = useState<string | null>(null);
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [visibleDriveFolder, setVisibleDriveFolder] = useState(true);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [driveConsentGranted, setDriveConsentGranted] = useState<boolean | null>(null);
+
+  const [activeDraftId, setActiveDraftId] = useState<number | null>(null);
+  const [activeDraftSyncId, setActiveDraftSyncId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftStatus, setDraftStatus] = useState<"draft" | "finalized" | "filed">("draft");
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [pendingLoadDraft, setPendingLoadDraft] = useState<CaseDraftRecord | null>(null);
+
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantInput, setAssistantInput] = useState("");
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantTurns, setAssistantTurns] = useState<AssistantTurn[]>([]);
+  const [listening, setListening] = useState(false);
+  const [translatingVoice, setTranslatingVoice] = useState(false);
+  const [voiceLang, setVoiceLang] = useState("en-IN");
+  const [interimSpeech, setInterimSpeech] = useState("");
+  const [grammarBusy, setGrammarBusy] = useState(false);
+  const [grammarResult, setGrammarResult] = useState<GrammarCheckResult | null>(null);
+  const [grammarPanelOpen, setGrammarPanelOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"templates" | "fields" | "preview">("templates");
+  const voiceSessionRef = useRef<VoiceSessionHandle | null>(null);
+
+  useEffect(() => {
+    setActiveDraftId(null);
+    setActiveDraftSyncId(null);
+    setDraftTitle("");
+    setDraftStatus("draft");
+  }, [activeCase?.id]);
+
+  useEffect(() => {
+    if (initialDraft) {
+      loadSavedDraft(initialDraft);
+    }
+  }, [initialDraft?.id]);
+
+  useEffect(() => {
+    getConsentStatus()
+      .then((s: ConsentStatus) => setDriveConsentGranted(s.drive_backup_consented))
+      .catch(() => setDriveConsentGranted(false));
+  }, [driveModalOpen]);
+
+  useEffect(() => {
+    listTemplates().then((items) => {
+      setTemplates(items);
+      if (items.length > 0 && !items.some((t) => t.id === selectedId)) {
+        setSelectedId(items[0].id);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      return;
+    }
+    if (!pendingLoadDraft || pendingLoadDraft.template_id !== selectedId) {
+      setCustomBody(null);
+      setPreviousBody(null);
+    }
+    getTemplate(selectedId).then((tpl) => {
+      setDetail(tpl);
+      if (pendingLoadDraft && pendingLoadDraft.template_id === selectedId) {
+        try {
+          const parsed = JSON.parse(pendingLoadDraft.field_values_json || "{}") as Record<string, string>;
+          setValues(parsed);
+        } catch {
+          setValues({});
+        }
+        setCustomBody(pendingLoadDraft.content);
+        setPendingLoadDraft(null);
+        return;
+      }
+      setDraftTitle((prev) => (activeDraftId ? prev : tpl.title));
+      setValues((prev) => {
+        const next: Record<string, string> = {};
+        for (const f of tpl.fields) {
+          next[f.key] = prev[f.key] ?? "";
+        }
+        return next;
+      });
+      setMatchedFields([]);
+    });
+  }, [selectedId, pendingLoadDraft]);
+
+  function loadSavedDraft(dr: CaseDraftRecord) {
+    setActiveDraftId(dr.id);
+    setActiveDraftSyncId(dr.sync_id);
+    setDraftTitle(dr.title);
+    setDraftStatus((dr.status as "draft" | "finalized" | "filed") || "draft");
+    if (dr.template_id && dr.template_id !== selectedId) {
+      setPendingLoadDraft(dr);
+      setSelectedId(dr.template_id);
+    } else {
+      try {
+        const parsed = JSON.parse(dr.field_values_json || "{}") as Record<string, string>;
+        setValues(parsed);
+      } catch {
+        setValues({});
+      }
+      setCustomBody(dr.content);
+    }
+    setHighlightMode(true);
+    setMobileTab("preview");
+    onNotify(`Loaded saved draft: ${dr.title} (v${dr.version})`);
+  }
+
+  function startNewDraft() {
+    setActiveDraftId(null);
+    setActiveDraftSyncId(null);
+    setCustomBody(null);
+    setPreviousBody(null);
+    setGrammarResult(null);
+    setGrammarPanelOpen(false);
+    setSelectedLineNumber(null);
+    setDraftTitle(detail?.title ?? "New Legal Draft");
+    setDraftStatus("draft");
+    setHighlightMode(true);
+  }
+
+  const filteredTemplates = useMemo(() => {
+    const q = templateFilter.trim().toLowerCase();
+    if (!q) {
+      return templates;
+    }
+    return templates.filter(
+      (t) => t.title.toLowerCase().includes(q) || t.category.toLowerCase().includes(q),
+    );
+  }, [templates, templateFilter]);
+
+  const groupedTemplates = useMemo(() => {
+    const groups: Record<string, TemplateSummary[]> = {};
+    for (const t of filteredTemplates) {
+      if (!groups[t.category]) {
+        groups[t.category] = [];
+      }
+      groups[t.category].push(t);
+    }
+    return groups;
+  }, [filteredTemplates]);
+
+  const renderedText = useMemo(() => {
+    if (customBody !== null) {
+      return customBody;
+    }
+    if (!detail) {
+      return "";
+    }
+    let out = detail.body;
+    for (const f of detail.fields) {
+      const val = values[f.key]?.trim();
+      const token = `{{${f.key}}}`;
+      out = out.split(token).join(val ? val : token);
+    }
+    return out;
+  }, [customBody, detail, values]);
+
+  async function handleAutoFill() {
+    if (!activeCase || !detail) {
+      return;
+    }
+    try {
+      const res = await autoFillTemplate(activeCase.id, detail.id);
+      setValues((prev) => ({ ...prev, ...res.values }));
+      setMatchedFields(res.matched_fields);
+      setCustomBody(null);
+      onNotify(`Auto-filled ${res.matched_fields.length} field(s) from case ledger.`);
+    } catch (err) {
+      onNotify(`Auto-fill failed: ${String(err)}`);
+    }
+  }
+
+  async function handleExport(format: "docx" | "pdf" | "txt") {
+    if (!renderedText.trim()) {
+      return;
+    }
+    try {
+      const res = await exportWithDialog(renderedText, format, selectedId);
+      if (res) {
+        setLastExportPath(res.path);
+        onNotify(`Exported ${res.format.toUpperCase()} to ${res.path}`);
+      }
+    } catch (err) {
+      onNotify(`Export failed: ${String(err)}`);
+    }
+  }
+
+  async function handleCopyText() {
+    try {
+      await navigator.clipboard.writeText(renderedText);
+      setCopied(true);
+      onNotify("Copied e-filing plain text to clipboard.");
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onNotify("Clipboard copy unavailable in this environment.");
+    }
+  }
+
+  async function handleSaveDraftToCase() {
+    if (!activeCase) {
+      onNotify("Select or create a case matter first.");
+      return;
+    }
+    if (!renderedText.trim()) {
+      onNotify("Draft content cannot be empty.");
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const effectiveTitle = draftTitle.trim() || detail?.title || "Legal Draft";
+      const saved = await saveCaseDraft({
+        id: activeDraftId,
+        sync_id: activeDraftSyncId,
+        case_id: activeCase.id,
+        template_id: selectedId,
+        title: effectiveTitle,
+        content: renderedText,
+        field_values_json: JSON.stringify(values),
+        status: draftStatus,
+      });
+      setActiveDraftId(saved.id);
+      setActiveDraftSyncId(saved.sync_id);
+      await onRefreshDrafts();
+      onNotify(`Saved "${saved.title}" (v${saved.version}) inside ${activeCase.name}.`);
+    } catch (err) {
+      onNotify(`Failed saving draft: ${String(err)}`);
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  async function handleFileToCaseVault(format: "docx" | "pdf") {
+    if (!activeCase || !renderedText.trim()) {
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const effectiveTitle = draftTitle.trim() || detail?.title || selectedId;
+      const saved = await saveCaseDraft({
+        id: activeDraftId,
+        sync_id: activeDraftSyncId,
+        case_id: activeCase.id,
+        template_id: selectedId,
+        title: effectiveTitle,
+        content: renderedText,
+        field_values_json: JSON.stringify(values),
+        status: "finalized",
+      });
+      setActiveDraftId(saved.id);
+      setActiveDraftSyncId(saved.sync_id);
+      setDraftStatus("finalized");
+      const vaultPath = await saveDraftExportToVault(
+        activeCase.id,
+        saved.id,
+        effectiveTitle,
+        renderedText,
+        format,
+      );
+      setLastExportPath(vaultPath);
+      await Promise.all([onRefreshDrafts(), onRefreshDocuments()]);
+      onNotify(`Saved & indexed ${format.toUpperCase()} inside ${activeCase.name} vault.`);
+    } catch (err) {
+      onNotify(`Failed filing draft into vault: ${String(err)}`);
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  async function handleDeleteSavedDraft(draftId: number) {
+    try {
+      await deleteCaseDraft(draftId);
+      if (activeDraftId === draftId) {
+        startNewDraft();
+      }
+      await onRefreshDrafts();
+      onNotify("Draft deleted from case.");
+    } catch (err) {
+      onNotify(`Delete draft failed: ${String(err)}`);
+    }
+  }
+
+  async function handleDriveUpload() {
+    if (!lastExportPath) {
+      onNotify("Save to Case Vault or export a .docx / .pdf file first before backing up to Drive.");
+      return;
+    }
+    if (!googleAuth?.connected) {
+      onNotify("Connect your Google account in Privacy & Sync first.");
+      setDriveModalOpen(false);
+      onNavigatePrivacy();
+      return;
+    }
+    if (!driveConsentGranted) {
+      onNotify(
+        "Drive backup requires your explicit consent. Open Privacy & Sync (DPDP) in the sidebar and grant consent first.",
+      );
+      setDriveModalOpen(false);
+      return;
+    }
+    setDriveBusy(true);
+    try {
+      const baseName = (draftTitle.trim() || selectedId).replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const ext = lastExportPath.toLowerCase().endsWith(".pdf") ? "pdf" : "docx";
+      const res = await uploadGeneratedToDrive(
+        lastExportPath,
+        `${baseName}_${Date.now()}.${ext}`,
+        visibleDriveFolder,
+        undefined,
+        activeCase?.name,
+      );
+      setDriveModalOpen(false);
+      onNotify(
+        visibleDriveFolder
+          ? `Saved "${res.name}" to Google Drive under LawYours/Cases/${activeCase?.name || "Drafts"}.`
+          : `Uploaded "${res.name}" to private Drive appDataFolder.`,
+      );
+    } catch (err) {
+      onNotify(`Drive backup error: ${String(err)}`);
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function handleAssistantSend(e: React.FormEvent) {
+    e.preventDefault();
+    const prompt = assistantInput.trim();
+    if (!prompt || assistantBusy) {
+      return;
+    }
+    setAssistantTurns((prev) => [
+      ...prev,
+      { id: `du-${Date.now()}`, role: "user", text: prompt },
+    ]);
+    setAssistantInput("");
+    setAssistantBusy(true);
+    try {
+      const res = await assistDraft(
+        renderedText,
+        prompt,
+        detail?.title ?? selectedId,
+        activeCase?.id ?? null,
+      );
+      setPreviousBody(renderedText);
+      setCustomBody(res.updated_draft);
+      setAssistantTurns((prev) => [
+        ...prev,
+        {
+          id: `da-${Date.now()}`,
+          role: "assistant",
+          text: res.assistant_reply,
+          engine: res.engine_label,
+        },
+      ]);
+      onNotify("Draft updated by Draft Assistant.");
+    } catch (err) {
+      setAssistantTurns((prev) => [
+        ...prev,
+        {
+          id: `de-${Date.now()}`,
+          role: "assistant",
+          text: `Unable to apply edit: ${String(err)}`,
+        },
+      ]);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+
+  function handleUndoAssistant() {
+    if (previousBody === null) {
+      return;
+    }
+    setCustomBody(previousBody);
+    setPreviousBody(null);
+    onNotify("Reverted last edit.");
+  }
+
+  function handleSelectLineForEdit(lineNo: number) {
+    setSelectedLineNumber(lineNo);
+    setAssistantOpen(true);
+    setAssistantInput((prev) => {
+      const cleaned = prev.replace(/^Line \d+:\s*/i, "");
+      return `Replace line ${lineNo} with: ${cleaned}`;
+    });
+  }
+
+  async function handleRunGrammarCheck() {
+    if (!renderedText.trim() || grammarBusy) {
+      return;
+    }
+    setGrammarBusy(true);
+    setGrammarPanelOpen(true);
+    try {
+      const res = await checkDraftGrammar(renderedText, detail?.title ?? draftTitle ?? "Legal Draft", true);
+      setGrammarResult(res);
+      onNotify(res.summary);
+    } catch (err) {
+      onNotify(`Grammar check failed: ${String(err)}`);
+    } finally {
+      setGrammarBusy(false);
+    }
+  }
+
+  function handleApplySingleGrammarFix(issue: GrammarIssue) {
+    if (!issue.suggestion || issue.category === "Placeholder") {
+      setSelectedLineNumber(issue.line_number);
+      setAssistantOpen(true);
+      setAssistantInput(`Line ${issue.line_number}: `);
+      return;
+    }
+    const lines = renderedText.split("\n");
+    const idx = issue.line_number - 1;
+    if (idx < 0 || idx >= lines.length) {
+      return;
+    }
+    const targetLine = lines[idx];
+    const nextLine = targetLine.includes(issue.original_text)
+      ? targetLine.replace(issue.original_text, issue.suggestion)
+      : issue.suggestion;
+    lines[idx] = nextLine;
+    setPreviousBody(renderedText);
+    setCustomBody(lines.join("\n"));
+    setGrammarResult((prev) =>
+      prev
+        ? {
+            ...prev,
+            issues: prev.issues.filter(
+              (item) => !(item.line_number === issue.line_number && item.original_text === issue.original_text),
+            ),
+          }
+        : null,
+    );
+    onNotify(`Fixed Line ${issue.line_number}.`);
+  }
+
+  function handleApplyAllGrammarFixes() {
+    if (!grammarResult?.corrected_draft) {
+      return;
+    }
+    setPreviousBody(renderedText);
+    setCustomBody(grammarResult.corrected_draft);
+    setGrammarResult((prev) => (prev ? { ...prev, issues: [] } : null));
+    onNotify("Applied proofread spelling & grammar corrections to draft.");
+  }
+
+  function toggleVoiceCapture() {
+    if (listening && voiceSessionRef.current) {
+      voiceSessionRef.current.stop();
+      voiceSessionRef.current = null;
+      setListening(false);
+      setInterimSpeech("");
+      return;
+    }
+    setInterimSpeech("");
+    const session = startHybridVoiceCapture({
+      langCode: voiceLang,
+      onInterim: (partial) => setInterimSpeech(partial),
+      onFinal: (englishText, originalText, translated) => {
+        setInterimSpeech("");
+        setAssistantInput((prev) => (prev ? `${prev} ${englishText}` : englishText));
+        if (translated) {
+          onNotify(`Translated speech ("${originalText.slice(0, 32)}") to English.`);
+        }
+      },
+      onError: (msg) => {
+        setInterimSpeech("");
+        onNotify(msg);
+      },
+      onStateChange: (isListening, isTranslating) => {
+        setListening(isListening);
+        setTranslatingVoice(Boolean(isTranslating));
+      },
+    });
+    if (session) {
+      voiceSessionRef.current = session;
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+      <section className="card gold-top-accent">
+        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "12px 14px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: 1, minWidth: "220px" }}>
+              <input
+                className="input-field"
+                aria-label="Draft title"
+                placeholder="Draft title inside case..."
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                style={{ maxWidth: "320px" }}
+              />
+              <select
+                className="select-field"
+                aria-label="Draft status"
+                value={draftStatus}
+                onChange={(e) => setDraftStatus(e.target.value as "draft" | "finalized" | "filed")}
+                style={{ width: "auto" }}
+              >
+                <option value="draft">Draft</option>
+                <option value="finalized">Finalized</option>
+                <option value="filed">Filed in Court</option>
+              </select>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSaveDraftToCase}
+                disabled={savingDraft || !activeCase || !isTauriRuntime()}
+              >
+                <Save size={14} />
+                <span>{savingDraft ? "Saving..." : activeDraftId ? "Update Draft in Case" : "Save Draft to Case"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleFileToCaseVault("docx")}
+                disabled={savingDraft || !activeCase || !isTauriRuntime()}
+              >
+                <FolderCheck size={14} />
+                <span>File .DOCX to Vault</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={startNewDraft}
+              >
+                <FilePlus2 size={14} />
+                <span>New Draft</span>
+              </button>
+            </div>
+          </div>
+
+          {drafts.length > 0 && (
+            <div className="filter-pills-row" style={{ margin: 0 }}>
+              {drafts.map((dr) => {
+                const isActive = dr.id === activeDraftId;
+                return (
+                  <div key={dr.id} style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                    <button
+                      type="button"
+                      className={`filter-pill ${isActive ? "active" : ""}`}
+                      onClick={() => loadSavedDraft(dr)}
+                    >
+                      <span>{dr.title}</span>
+                      <span className="filter-pill-count">
+                        {dr.conflict_of ? "Conflict" : `v${dr.version}`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: "3px", color: "var(--crimson)" }}
+                      onClick={() => handleDeleteSavedDraft(dr.id)}
+                      aria-label={`Delete ${dr.title}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="mobile-segmented-tabs" role="tablist" aria-label="Drafting Studio sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === "templates"}
+          className={`mobile-seg-btn ${mobileTab === "templates" ? "active" : ""}`}
+          onClick={() => setMobileTab("templates")}
+        >
+          1. Templates ({templates.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === "fields"}
+          className={`mobile-seg-btn ${mobileTab === "fields" ? "active" : ""}`}
+          onClick={() => setMobileTab("fields")}
+        >
+          2. Fields ({detail?.fields.length ?? 0})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === "preview"}
+          className={`mobile-seg-btn ${mobileTab === "preview" ? "active" : ""}`}
+          onClick={() => setMobileTab("preview")}
+        >
+          3. Preview
+        </button>
+      </div>
+
+      <div className="drafting-grid">
+      <aside className={`card pane-scroll ${mobileTab === "templates" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
+        <div className="card-header" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h3 className="card-title" style={{ fontSize: "16px" }}>Masked Templates</h3>
+            <span className="badge badge-gold">{templates.length}</span>
+          </div>
+          <input
+            className="input-field"
+            placeholder={`Filter ${templates.length} legal templates...`}
+            value={templateFilter}
+            onChange={(e) => setTemplateFilter(e.target.value)}
+          />
+        </div>
+        <div className="card-body" style={{ padding: "10px", display: "flex", flexDirection: "column", gap: "14px" }}>
+          {Object.entries(groupedTemplates).map(([cat, items]) => (
+            <div key={cat} style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+              <div
+                style={{
+                  fontSize: "10.5px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  color: "var(--ink-subtle)",
+                  padding: "0 6px 4px",
+                }}
+              >
+                {CATEGORY_LABELS[cat] ?? cat}
+              </div>
+              {items.map((tpl) => {
+                const active = tpl.id === selectedId;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setSelectedId(tpl.id)}
+                    style={{
+                      textAlign: "left",
+                      padding: "9px 10px",
+                      borderRadius: "4px",
+                      border: "1px solid",
+                      borderColor: active ? "var(--gold)" : "transparent",
+                      borderLeftWidth: active ? "3px" : "1px",
+                      background: active ? "#fbf6e9" : "transparent",
+                      color: active ? "var(--navy)" : "var(--ink)",
+                      fontWeight: active ? 600 : 500,
+                      fontSize: "13px",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <FileText size={14} color={active ? "var(--gold-dark)" : "var(--ink-subtle)"} style={{ flexShrink: 0 }} />
+                    <span>{tpl.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <section className={`card pane-scroll ${mobileTab === "fields" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ fontSize: "16px" }}>Placeholder Fields</h3>
+            <div style={{ fontSize: "11.5px", color: "var(--ink-subtle)" }}>
+              Zero real client PII bundled in templates
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ padding: "6px 10px", fontSize: "12px" }}
+            onClick={handleAutoFill}
+            disabled={!activeCase}
+          >
+            <Sparkles size={14} color="var(--gold-dark)" />
+            <span>Auto-Fill</span>
+          </button>
+        </div>
+
+        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          {matchedFields.length > 0 && (
+            <div className="badge badge-emerald" style={{ justifyContent: "center", padding: "6px 10px" }}>
+              Auto-filled {matchedFields.length} field(s) from {activeCase?.name}
+            </div>
+          )}
+
+          {detail?.fields.map((f) => {
+            const isMatched = matchedFields.includes(f.key);
+            return (
+              <div key={f.key}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "4px",
+                  }}
+                >
+                  <label
+                    htmlFor={`field-${f.key}`}
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      textTransform: "capitalize",
+                      color: "var(--navy)",
+                    }}
+                  >
+                    {f.label}
+                  </label>
+                  <span className={isMatched ? "badge badge-emerald" : "badge badge-navy"} style={{ fontSize: "10px" }}>
+                    {isMatched ? "From Ledger" : "Manual"}
+                  </span>
+                </div>
+                <input
+                  id={`field-${f.key}`}
+                  className="input-field"
+                  placeholder={`Enter ${f.label}...`}
+                  value={values[f.key] ?? ""}
+                  onChange={(e) => {
+                    setCustomBody(null);
+                    setValues((prev) => ({ ...prev, [f.key]: e.target.value }));
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className={`card pane-scroll ${mobileTab === "preview" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
+        <div className="card-header" style={{ flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-primary" onClick={() => handleExport("docx")}>
+              <Download size={15} />
+              <span>Export .DOCX</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => handleExport("pdf")}>
+              <Download size={15} />
+              <span>Export .PDF</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => handleExport("txt")}>
+              <Download size={15} />
+              <span>Export .TXT</span>
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={handleCopyText}>
+              {copied ? <Check size={15} color="var(--emerald)" /> : <Copy size={15} />}
+              <span>{copied ? "Copied" : "Copy e-Filing"}</span>
+            </button>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={`btn ${grammarPanelOpen ? "btn-primary" : "btn-secondary"}`}
+              style={{ fontSize: "12px" }}
+              onClick={() => void handleRunGrammarCheck()}
+              disabled={grammarBusy || !renderedText.trim()}
+            >
+              <SpellCheck2 size={14} />
+              <span>{grammarBusy ? "Checking..." : "Spell & Grammar"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: "12px" }}
+              onClick={() => setShowLineNumbers((v) => !v)}
+              title="Line numbers appear in preview only and are excluded from print and exported files"
+            >
+              <Hash size={13} />
+              <span>{showLineNumbers ? "Hide Lines" : "Show Lines"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: "12px" }}
+              onClick={() => setHighlightMode((v) => !v)}
+            >
+              {highlightMode ? "Switch to Free Edit" : "Switch to Line Preview"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: "12px" }}
+              onClick={() => setDriveModalOpen(true)}
+              disabled={!isTauriRuntime()}
+            >
+              <CloudUpload size={14} />
+              <span>Drive Backup</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="card-body" style={{ background: "var(--bg-parchment)", flex: 1, display: "flex", flexDirection: "column", gap: "12px" }}>
+          {grammarPanelOpen && (
+            <div className="grammar-panel no-print">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <SpellCheck2 size={16} color="var(--navy)" />
+                  <strong style={{ fontSize: "13px", color: "var(--navy)" }}>
+                    Spelling, Grammar &amp; Legal Polish
+                  </strong>
+                  {grammarResult && (
+                    <span className={`badge ${grammarResult.issues.length === 0 ? "badge-emerald" : "badge-amber"}`}>
+                      {grammarResult.issues.length} issue(s)
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  {grammarResult?.corrected_draft && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ fontSize: "11.5px", padding: "4px 10px" }}
+                      onClick={handleApplyAllGrammarFixes}
+                    >
+                      <CheckCheck size={13} />
+                      <span>Apply All AI Corrections</span>
+                    </button>
+                  )}
+                  {previousBody !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: "11.5px", padding: "4px 9px" }}
+                      onClick={handleUndoAssistant}
+                    >
+                      <Undo2 size={12} />
+                      <span>Undo</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: "3px" }}
+                    onClick={() => setGrammarPanelOpen(false)}
+                    aria-label="Close grammar checker"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {grammarBusy ? (
+                <div style={{ fontSize: "12.5px", color: "var(--ink-muted)" }}>
+                  Running spelling, punctuation, and Indian legal drafting checks...
+                </div>
+              ) : grammarResult ? (
+                <>
+                  <div style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
+                    {grammarResult.summary} · <span>{grammarResult.engine_label}</span>
+                  </div>
+                  {grammarResult.issues.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "200px", overflowY: "auto" }}>
+                      {grammarResult.issues.map((issue, i) => (
+                        <div key={`${issue.line_number}-${i}`} className="grammar-issue-row">
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                              <span className="badge badge-navy">L{issue.line_number}</span>
+                              <span className="badge badge-gold">{issue.category}</span>
+                              <span style={{ fontSize: "12px", color: "var(--crimson)", textDecoration: "line-through" }}>
+                                {issue.original_text.slice(0, 60)}
+                              </span>
+                              <span style={{ fontSize: "12px", color: "var(--emerald)", fontWeight: 600 }}>
+                                → {issue.suggestion.slice(0, 60)}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: "11.5px", color: "var(--ink-muted)", marginTop: "2px" }}>
+                              {issue.explanation}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: "11px", padding: "4px 8px", flexShrink: 0 }}
+                            onClick={() => handleApplySingleGrammarFix(issue)}
+                          >
+                            {issue.category === "Placeholder" ? "Go to Line" : "Fix Line"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+          )}
+
+          {highlightMode ? (
+            <div className="paper-sheet legal-doc-preview" style={{ whiteSpace: "normal" }}>
+              {showLineNumbers && (
+                <div className="preview-line-banner no-print">
+                  Preview line numbers help you target Draft Assistant edits (excluded from print, .DOCX, .PDF &amp; .TXT). Tap any line to edit it by voice or text.
+                </div>
+              )}
+              {(() => {
+                let currentSection = "";
+                return renderedText.split("\n").map((line, idx) => {
+                  const lineNo = idx + 1;
+                  const trimmed = line.trim();
+                  const sectionMatch = trimmed.match(/^(SECTION\s+[A-Z0-9]+|PART\s+[A-Z0-9]+|PRAYER:?|GROUNDS:?|RECITALS:?|TERMS AND CONDITIONS:?|VERIFICATION:?|AFFIDAVIT:?)/i);
+                  if (sectionMatch) {
+                    currentSection = sectionMatch[1].replace(/:$/, "").toUpperCase();
+                  }
+                  const centeredHeader = trimmed ? isPreviewCenteredHeader(trimmed, idx) : false;
+                  const centeredVersus = trimmed ? ["versus", "vs.", "vs"].includes(trimmed.toLowerCase()) : false;
+                  const boldLine = trimmed ? isPreviewBoldLine(trimmed) : false;
+                  const isLongBody = trimmed.length > 85 && !trimmed.startsWith("Date:") && !trimmed.startsWith("Place:");
+                  const isSelected = selectedLineNumber === lineNo;
+                  return (
+                    <div
+                      key={idx}
+                      className={`preview-line-row ${isSelected ? "selected" : ""}`}
+                      onClick={() => handleSelectLineForEdit(lineNo)}
+                      title={currentSection ? `${currentSection} · Line ${lineNo} (Tap to edit with Draft Assistant)` : `Line ${lineNo} (Tap to edit with Draft Assistant)`}
+                    >
+                      {showLineNumbers && (
+                        <span className="preview-line-num no-print" aria-hidden="true">
+                          L{lineNo}
+                        </span>
+                      )}
+                      <div
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          minHeight: trimmed ? undefined : "12px",
+                          textAlign: centeredHeader || centeredVersus ? "center" : isLongBody ? "justify" : "left",
+                          fontSize: centeredHeader ? "16px" : "13.5px",
+                          fontWeight: centeredHeader || centeredVersus || boldLine ? 700 : 400,
+                          marginBottom: centeredHeader ? "4px" : "2px",
+                          color: "#111827",
+                        }}
+                      >
+                        {trimmed ? renderTokensInLine(line) : "\u00A0"}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          ) : (
+            <textarea
+              aria-label="Editable draft document"
+              className="paper-sheet legal-doc-preview"
+              style={{ width: "100%", minHeight: "540px", resize: "vertical" }}
+              value={renderedText}
+              onChange={(e) => setCustomBody(e.target.value)}
+            />
+          )}
+        </div>
+      </section>
+      </div>
+
+      <button
+        type="button"
+        className="floating-assistant-fab"
+        onClick={() => setAssistantOpen((v) => !v)}
+        aria-label="Toggle Draft Assistant"
+        title="Open Draft Assistant"
+      >
+        {assistantOpen ? <X size={18} /> : <MessageCircle size={18} />}
+        <span>Draft Assistant</span>
+      </button>
+
+      {assistantOpen && (
+        <div className="floating-assistant-panel" role="dialog" aria-label="Draft Assistant">
+          <div
+            className="card-header"
+            style={{
+              background: "var(--navy)",
+              color: "#ffffff",
+              borderBottom: "2px solid var(--gold)",
+              padding: "12px 14px",
+            }}
+          >
+            <div>
+              <div style={{ fontFamily: "var(--font-serif)", fontSize: "15px", fontWeight: 700 }}>
+                Draft Assistant
+              </div>
+              <div style={{ fontSize: "11px", color: "rgba(243,240,234,0.75)" }}>
+                Instruct edits, add paragraphs, or dictate revisions
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: "6px" }}>
+              {previousBody !== null && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ color: "#e9c259", padding: "4px 8px", fontSize: "11px" }}
+                  onClick={handleUndoAssistant}
+                >
+                  <Undo2 size={13} />
+                  <span>Undo</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ color: "#ffffff", padding: "4px" }}
+                onClick={() => setAssistantOpen(false)}
+                aria-label="Close Draft Assistant"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              overflowY: "auto",
+              padding: "12px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+              background: "var(--bg-parchment)",
+            }}
+          >
+            {assistantTurns.length === 0 ? (
+              <div style={{ fontSize: "12.5px", color: "var(--ink-muted)", lineHeight: 1.5, padding: "6px" }}>
+                Ask me to add grounds, refine the prayer clause, insert party facts, or rewrite any paragraph in <strong>{detail?.title ?? "this draft"}</strong>.
+              </div>
+            ) : (
+              assistantTurns.map((t) => (
+                <div
+                  key={t.id}
+                  style={{
+                    alignSelf: t.role === "user" ? "flex-end" : "flex-start",
+                    maxWidth: "88%",
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    fontSize: "12.5px",
+                    lineHeight: 1.45,
+                    background: t.role === "user" ? "var(--navy)" : "#ffffff",
+                    color: t.role === "user" ? "#ffffff" : "var(--ink)",
+                    border: t.role === "assistant" ? "1px solid var(--border)" : "none",
+                  }}
+                >
+                  <div>{t.text}</div>
+                  {t.engine && (
+                    <div style={{ fontSize: "10px", color: "var(--ink-subtle)", marginTop: "4px" }}>
+                      {t.engine}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <form
+            onSubmit={handleAssistantSend}
+            style={{
+              padding: "10px 12px",
+              borderTop: "1px solid var(--border)",
+              background: "#ffffff",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            <textarea
+              className="textarea-field"
+              rows={2}
+              placeholder="e.g., Replace line 7 with: The Applicant has deep roots in Kolkata... or speak in English / regional language"
+              value={assistantInput}
+              onChange={(e) => setAssistantInput(e.target.value)}
+            />
+            {interimSpeech && (
+              <div style={{ fontSize: "11.5px", color: "var(--navy)", background: "var(--bg-parchment)", padding: "4px 8px", borderRadius: "4px" }}>
+                Listening: &ldquo;{interimSpeech}&rdquo;
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                <select
+                  aria-label="Dictation language"
+                  className="select-field"
+                  style={{ width: "auto", padding: "4px 8px", fontSize: "11.5px", minHeight: "30px" }}
+                  value={voiceLang}
+                  onChange={(e) => setVoiceLang(e.target.value)}
+                >
+                  {VOICE_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={listening ? "btn btn-danger" : "btn btn-secondary"}
+                  style={{ fontSize: "11.5px", padding: "5px 10px" }}
+                  onClick={toggleVoiceCapture}
+                  disabled={translatingVoice}
+                >
+                  {listening ? <MicOff size={13} /> : <Mic size={13} />}
+                  <span>{translatingVoice ? "Translating..." : listening ? "Stop Mic" : "Voice Input"}</span>
+                </button>
+              </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{ fontSize: "12px", padding: "6px 12px" }}
+                disabled={assistantBusy || !assistantInput.trim()}
+              >
+                <Send size={13} />
+                <span>{assistantBusy ? "Applying..." : "Apply Edit"}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {driveModalOpen && (
+        <div className="modal-scrim" role="dialog" aria-modal="true" aria-label="Google Drive Backup Warning">
+          <div className="modal-panel">
+            <div className="card-header">
+              <h3 className="card-title">Save Draft to Your Google Drive</h3>
+            </div>
+            <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div className="warning-callout">
+                <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0 }} />
+                <div style={{ fontSize: "13px" }}>
+                  <strong>PII Upload Notice:</strong> Generated drafts may contain client names, FIR details, or addresses. Data goes directly from your device to your own Google Drive — LawYours developers never have access.
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: "8px", background: "var(--bg-parchment)", border: "1px solid var(--border)", fontSize: "13px" }}>
+                {googleAuth?.connected ? (
+                  <span>
+                    Signed in as <strong>{googleAuth.email || googleAuth.name || "Google Account"}</strong>
+                  </span>
+                ) : (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                    <span>No Google account connected yet.</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: "12px" }}
+                      onClick={() => {
+                        setDriveModalOpen(false);
+                        onNavigatePrivacy();
+                      }}
+                    >
+                      Sign in with Google
+                    </button>
+                  </div>
+                )}
+              </div>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={visibleDriveFolder}
+                  onChange={(e) => setVisibleDriveFolder(e.target.checked)}
+                />
+                <span>Save to visible &ldquo;LawYours Drafts&rdquo; Drive folder (uncheck for hidden appDataFolder)</span>
+              </label>
+              <div style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
+                Target file: {lastExportPath ?? "Click 'File .DOCX to Vault' or 'Export .DOCX / .PDF' first"}
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setDriveModalOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={driveBusy || !googleAuth?.connected || !lastExportPath}
+                  onClick={handleDriveUpload}
+                >
+                  {driveBusy ? "Uploading..." : "Confirm & Upload"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

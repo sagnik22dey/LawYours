@@ -1,0 +1,1057 @@
+templates:
+  - id: bail_438
+    body: |
+      IN THE COURT OF THE DISTRICT AND SESSIONS JUDGE AT {{district}}
+      Anticipatory Bail Application No. {{case_no}}
+      IN THE MATTER OF:
+      {{applicant_name}} vs State of West Bengal
+      Under Section 438 of the Code of Criminal Procedure, 1973
+      FIR No. {{fir_no}}, PS {{police_station}}, dated {{fir_date}}
+      Sections Invoked: {{sections}}
+
+      The humble application of the Applicant above named:
+      1. That the Applicant is the {{applicant_description}} in the FIR noted above and has not committed any offence.
+      2. That the Applicant bona fide apprehends arrest on false and vexatious allegations.
+      3. That the Applicant is ready to cooperate with the investigation.
+      4. That the Applicant has no criminal antecedent.
+      PRAYER: It is therefore prayed that the Hon'ble Court may be pleased to grant anticipatory bail to the Applicant.
+
+      And for which act(s) of kindness the Applicant as in duty bound shall ever pray.
+
+      Date: {{filing_date}}                                    DEPONENT / APPLICANT
+      Place: {{place}}
+
+      VERIFICATION
+      I, {{applicant_name}}, do hereby verify that the contents of paras 1 to 4 are true to my knowledge and belief.
+      Verified at {{place}} on {{filing_date}}.
+  - id: demand_notice_138
+    body: |
+      DEMAND NOTICE UNDER SECTION 138 OF THE NEGOTIABLE INSTRUMENTS ACT, 1881
+      (Within 15 days of receipt of bank memo of dishonour)
+      Ref: Cheque No. {{cheque_no}} dated {{cheque_date}}, amount Rs. {{amount}}
+      Drawn on: {{drawee_bank}}, {{branch}}
+      Dishonour memo dated: {{dishonour_date}}, reason: {{dishonour_reason}}
+      To, {{noticee_name}}, {{noticee_address}}
+
+      Dear Sir/Madam,
+      Under instructions from and on behalf of my client {{complainant_name}}, I hereby serve upon you this notice of demand calling upon you to pay the said sum of Rs. {{amount}} to my client within fifteen (15) days of receipt hereof, failing which my client shall be constrained to institute proceedings under Section 138 of the Negotiable Instruments Act, 1881 against you, at your entire risk as to costs and consequences.
+
+      Yours faithfully,
+      {{advocate_name}}, Advocate
+      Enrolment No: {{advocate_enrolment}}
+      Dated: {{notice_date}} at {{place}}
+  - id: complaint_138
+    body: |
+      IN THE COURT OF THE CHIEF JUDICIAL MAGISTRATE AT {{district}}
+      Complaint Case No. {{case_no}} of {{year}}
+      {{complainant_name}} vs {{noticee_name}}
+      Complaint under Section 138 read with Section 142 of the Negotiable Instruments Act, 1881
+      FIR/Notice ref: Demand Notice dated {{notice_date}}
+
+      The Complainant above named most respectfully begs to submit as under:
+      1. That the Accused issued the cheque in question towards a legally enforceable debt.
+      2. That the said cheque on presentation was dishonoured for {{dishonour_reason}}.
+      3. That the statutory demand notice was duly served on {{notice_date}} and the period of 15 days has expired without payment.
+      4. That the cause of action has arisen within the jurisdiction of this Hon'ble Court.
+      PRAYER: It is prayed that the Accused be punished under Section 138 of the NI Act.
+
+      Date: {{filing_date}}                                    COMPLAINANT
+      Place: {{place}}
+      Verification as per law.
+  - id: mutual_divorce_13b
+    body: |
+      IN THE COURT OF THE DISTRICT JUDGE AT {{district}}
+      Matrimonial Suit No. {{case_no}} of {{year}}
+      {{petitioner_name}} vs {{respondent_name}}
+      Joint Application under Section 13B of the Hindu Marriage Act, 1955
+      Marriage Solemnised on: {{marriage_date}} at {{marriage_place}}
+
+      The Petitioners above named state as follows:
+      1. That the marriage between the Petitioners was solemnised as noted above.
+      2. That they have been living separately since {{separation_date}}.
+      3. That they have not been able to live together and have mutually agreed that the marriage has broken down irretrievably.
+      4. That the parties have settled the matter of custody of children and maintenance as per the annexed agreement dated {{settlement_date}}.
+      PRAYER: It is prayed that the marriage be dissolved by a decree of divorce by mutual consent under Section 13B.
+
+      Date: {{filing_date}}                                    PETITIONERS
+      Place: {{place}}
+  - id: injunction_144
+    body: |
+      IN THE COURT OF THE JUDICIAL MAGISTRATE AT {{district}}
+      Misc. Case No. {{case_no}} of {{year}}
+      {{applicant_name}} vs {{opposite_party_name}}
+      Application under Section 144(2) of the Code of Criminal Procedure, 1973
+
+      The Applicant above named most respectfully submits:
+      1. That there is an apprehended breach of peace regarding the suit property/subject matter described as {{subject_matter}}.
+      2. That the Opposite Party is attempting to change the nature of possession by force.
+      3. That ex parte interim order is necessary as the situation is emergent.
+      PRAYER: It is prayed that the Hon'ble Court be pleased to restore status quo and restrain the Opposite Party.
+
+      Date: {{filing_date}}                                    APPLICANT
+      Place: {{place}}
+  - id: maintenance_125
+    body: |
+      IN THE COURT OF THE JUDICIAL MAGISTRATE AT {{district}}
+      Maintenance Case No. {{case_no}} of {{year}}
+      {{applicant_name}} vs {{respondent_name}}
+      Application under Section 125 of the Code of Criminal Procedure, 1973
+
+      The Petitioner above named most respectfully submits:
+      1. That the Petitioner is the {{relation_to_respondent}} of the Respondent.
+      2. That the Respondent has sufficient means but has neglected or refused to maintain the Petitioner.
+      3. That the Respondent's monthly income is approximately Rs. {{respondent_income}}.
+      PRAYER: It is prayed that the Respondent be directed to pay monthly maintenance of Rs. {{maintenance_claimed}}.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+  - id: writ_petition
+    body: |
+      IN THE HIGH COURT AT CALCUTTA
+      CONSTITUTIONAL JURISDICTION
+      Writ Petition (Ordinary Original Civil Jurisdiction) No. {{case_no}} (W) of {{year}}
+      {{petitioner_name}} vs The State of West Bengal & Ors.
+      Petition under Articles 226 and 227 of the Constitution of India
+
+      The Petitioner above named most respectfully shows:
+      1. That the Petitioner is aggrieved by the action/inaction of the Respondent No. {{respondent_no}} in {{impugned_action}}.
+      2. That the impugned action is violative of Article 14 of the Constitution.
+      3. That the Petitioner has no other equally efficacious alternative remedy.
+      PRAYER: It is prayed that a Writ of {{writ_type}} be issued commanding the Respondents to {{prayer_relief}}.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+      AFFIDAVIT: I, {{petitioner_name}}, swear that the statements in paras 1 to 3 are true to the best of my knowledge.
+  - id: written_statement
+    body: |
+      IN THE COURT OF THE CIVIL JUDGE (JUNIOR DIVISION) AT {{district}}
+      Title Suit No. {{case_no}} of {{year}}
+      {{plaintiff_name}} vs {{defendant_name}}
+      WRITTEN STATEMENT ON BEHALF OF THE DEFENDANT
+
+      The Defendant above named most respectfully submits:
+      1. That the Suit is not maintainable in its present form.
+      2. That the allegations in the plaint are denied specifically.
+      3. That the cause of action as alleged never arose.
+      4. That the Defendant is in possession of the suit property in {{possession_nature}}.
+      PRAYER: It is prayed that the Suit be dismissed with costs.
+
+      Date: {{filing_date}}                                    DEFENDANT
+      Place: {{place}}
+      VERIFICATION: As per requirement of law, the contents are true to my knowledge.
+  - id: plaint
+    body: |
+      IN THE COURT OF THE CIVIL JUDGE (JUNIOR DIVISION) AT {{district}}
+      Title Suit No. {{case_no}} of {{year}}
+      {{plaintiff_name}} vs {{defendant_name}}
+      SUIT FOR {{suit_nature}}
+
+      The Plaintiff above named most respectfully submits:
+      1. That the Plaintiff is the {{plaintiff_capacity}} of the suit property described in the Schedule below.
+      2. That the Defendant has {{cause_of_action_summary}}.
+      3. That the cause of action arose on {{cause_of_action_date}} within the jurisdiction of this Hon'ble Court.
+      4. That the Suit is valued at Rs. {{suit_value}} for the purpose of court fees and jurisdiction.
+      PRAYER: It is prayed that the Hon'ble Court be pleased to pass a decree in favour of the Plaintiff as prayed.
+
+      Date: {{filing_date}}                                    PLAINTIFF
+      Place: {{place}}
+      SCHEDULE OF PROPERTY: {{property_schedule}}
+  - id: power_of_attorney
+    body: |
+      KNOW ALL MEN BY THESE PRESENTS that I, {{grantor_name}}, son/daughter/wife of {{grantor_guardian}}, residing at {{grantor_address}}, do hereby appoint {{attorney_name}}, residing at {{attorney_address}}, as my true and lawful Attorney to do, execute and perform the following acts:
+      1. To appear, sign and verify pleadings in connection with Case No. {{case_no}} before the Court at {{district}}.
+      2. To file, depose and compromise the said proceedings to the extent authorized by me in writing.
+      3. Generally, to do all acts necessary in the premises.
+      IN WITNESS WHEREOF I have executed this instrument on {{execution_date}} at {{place}}.
+
+      WITNESSES:
+      1. {{witness_1_name}}
+      2. {{witness_2_name}}
+      {{grantor_name}}
+  - id: memo
+    body: |
+      MEMO OF APPEARANCE
+      BEFORE: THE HON'BLE COURT OF {{court_name}} AT {{district}}
+      Case No. {{case_no}}
+      {{petitioner_name}} vs {{respondent_name}}
+      The undersigned appears on behalf of the Petitioner/Plaintiff {{represented_party}}.
+      Filing Date: {{filing_date}}
+      ADVOCATE: {{advocate_name}}
+      Enrolment No: {{advocate_enrolment}}
+  - id: affidavit
+    body: |
+      AFFIDAVIT
+      BEFORE THE {{court_name}} AT {{district}}
+      Re: {{proceeding_title}} / Case No. {{case_no}}
+
+      I, {{deponent_name}}, aged about {{deponent_age}}, son/daughter/wife of {{deponent_guardian}}, residing at {{deponent_address}}, do hereby solemnly affirm and declare as follows:
+      1. That the statements contained in the accompanying application are true to my knowledge and belief.
+      2. That I have not suppressed any material fact.
+      3. That the annexures marked are true copies of their originals.
+
+      Date: {{filing_date}}                                    DEPONENT
+      Place: {{place}}
+      Sworn before me, this {{filing_date}} — OATH COMMISSIONER
+  - id: consent_letter
+    body: |
+      CONSENT LETTER
+      Ref: {{reference_no}} dated {{reference_date}}
+      To, {{recipient_name}}, {{recipient_address}}
+
+      Dear Sir/Madam,
+      I, {{consent_giver_name}}, son/daughter/wife of {{consent_giver_guardian}}, residing at {{consent_giver_address}}, do hereby give my free and unconditional consent to {{subject_of_consent}}, without any inducement, coercion or misrepresentation.
+      This consent is given voluntarily and shall remain in force until withdrawn in writing.
+
+      Date: {{filing_date}}                                    {{consent_giver_name}}
+      Place: {{place}}
+      WITNESS: {{witness_1_name}}
+
+  - id: bail_regular_439
+    body: |
+      IN THE COURT OF THE DISTRICT AND SESSIONS JUDGE AT {{district}}
+      Bail Application No. {{case_no}} of {{year}}
+      In the matter of:
+      {{applicant_name}}                                        …Petitioner/Accused
+                                        versus
+      State of {{state_name}}                                   …Respondent
+
+      Application for Regular Bail under Section 439 of the Code of Criminal Procedure, 1973
+      FIR No. {{fir_no}}, P.S. {{police_station}}, Sections: {{sections}}
+
+      Most respectfully submitted as under:
+      1. That the Petitioner has been arrested in connection with FIR No. {{fir_no}} and is in judicial custody since {{arrest_date}}.
+      2. That the allegations are false, frivolous and without any basis.
+      3. That there is no prima facie material establishing the guilt of the Petitioner.
+      4. That the Petitioner is a permanent resident of {{applicant_address}} and has deep roots in the community.
+      5. That the Petitioner is ready to furnish surety and abide by all conditions.
+
+      PRAYER: It is therefore most respectfully prayed that this Hon'ble Court be pleased to enlarge the Petitioner on bail on such terms and conditions as this Hon'ble Court may deem fit.
+
+      Date: {{filing_date}}
+
+      Place: {{place}}                                         ___________________________
+                                                               PETITIONER / DEPONENT
+
+      Through:
+      {{advocate_name}}, Advocate
+      Enrolment No.: {{advocate_enrolment}}
+
+  - id: anticipatory_bail_anticipatory
+    body: |
+      IN THE HON'BLE HIGH COURT AT {{high_court_name}}
+      Criminal Miscellaneous Petition No. {{case_no}} of {{year}}
+      In the matter of:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      State of {{state_name}} & Ors.                           …Respondents
+
+      Petition under Section 438 of the Code of Criminal Procedure, 1973 for Anticipatory Bail
+
+      1. That the Petitioner apprehends arrest in connection with FIR No. {{fir_no}}, P.S. {{police_station}}, for the alleged offences under Sections {{sections}}.
+      2. That the FIR is false, motivated and filed at the behest of {{complainant_name}} due to {{motive}}.
+      3. That the Petitioner is a reputed person in society and is in no way connected with the alleged offences.
+      4. That the Petitioner undertakes to appear before the Investigating Officer as and when required and shall not tamper with evidence.
+
+      PRAYER: It is prayed that this Hon'ble Court may be pleased to direct that in the event of arrest of the Petitioner, he/she shall be released on bail.
+
+      Date: {{filing_date}}
+
+      Place: {{place}}                                         ___________________________
+                                                               PETITIONER
+
+  - id: revision_petition
+    body: |
+      IN THE HON'BLE COURT OF {{court_name}} AT {{district}}
+      Criminal Revision No. {{case_no}} of {{year}}
+      In the matter of:
+      {{petitioner_name}}                                       …Petitioner/Revisionist
+                                        versus
+      {{respondent_name}}                                       …Respondent
+
+      Revision Petition under Sections 397 and 401 of the Code of Criminal Procedure, 1973
+      Against the order dated {{impugned_order_date}} passed by {{lower_court}} in {{lower_court_case_no}}
+
+      Most respectfully submitted:
+      1. That the impugned order is illegal, perverse and against the principles of natural justice.
+      2. That the learned court below failed to appreciate that {{error_of_law}}.
+      3. That the impugned order has caused grave and irreparable prejudice to the Petitioner.
+
+      PRAYER: It is prayed that the impugned order dated {{impugned_order_date}} be set aside/modified.
+
+      Date: {{filing_date}}
+
+      Place: {{place}}                                         ___________________________
+                                                               PETITIONER/REVISIONIST
+
+  - id: criminal_appeal
+    body: |
+      IN THE HON'BLE COURT OF {{appellate_court}} AT {{district}}
+      Criminal Appeal No. {{case_no}} of {{year}}
+      In the matter of:
+      {{appellant_name}}                                        …Appellant
+                                        versus
+      State of {{state_name}} / {{respondent_name}}             …Respondent
+
+      Appeal against the judgment/order dated {{judgment_date}} passed by {{trial_court}} in {{trial_case_no}}
+
+      Grounds of Appeal:
+      1. That the learned trial court committed serious error of law in convicting the Appellant without adequate evidence.
+      2. That the impugned judgment ignores the material contradictions in the evidence of prosecution witnesses.
+      3. That {{additional_ground}}.
+
+      PRAYER: It is prayed that the impugned judgment/order be set aside and the Appellant be acquitted.
+
+      Date: {{filing_date}}
+
+      Place: {{place}}                                         ___________________________
+                                                               APPELLANT
+
+      Through:
+      {{advocate_name}}, Advocate
+
+  - id: execution_petition
+    body: |
+      IN THE COURT OF {{court_name}} AT {{district}}
+      Execution Petition No. {{case_no}} of {{year}}
+      In the matter of:
+      {{decree_holder_name}}                                    …Decree Holder
+                                        versus
+      {{judgment_debtor_name}}                                  …Judgment Debtor
+
+      Execution Petition under Order XXI of the Code of Civil Procedure, 1908
+      In execution of decree dated {{decree_date}} in {{original_case_no}}
+
+      1. That a decree was passed in favour of the Petitioner/Decree Holder on {{decree_date}} for a sum of Rs. {{decree_amount}} together with interest at {{interest_rate}}% p.a. from {{interest_from_date}}.
+      2. That the Judgment Debtor has failed and neglected to satisfy the said decree.
+      3. That the Decree Holder is entitled to execute the said decree by {{mode_of_execution}}.
+
+      PRAYER: It is prayed that the decree be executed and the Judgment Debtor be directed to satisfy the same forthwith.
+
+      Date: {{filing_date}}
+
+      Place: {{place}}                                         ___________________________
+                                                               DECREE HOLDER / PETITIONER
+
+  - id: legal_notice_general
+    body: |
+      LEGAL NOTICE
+
+      Date: {{notice_date}}
+
+      To,
+      {{noticee_name}}
+      {{noticee_address}}
+
+      Subject: Legal Notice regarding {{subject_matter}}
+
+      Sir/Madam,
+
+      Under instructions from and on behalf of my client, {{client_name}}, residing/having its office at {{client_address}}, I hereby serve this Legal Notice upon you as under:
+
+      1. That {{facts_para_1}}.
+      2. That {{facts_para_2}}.
+      3. That despite demand/request, you have failed and neglected to {{default_description}}.
+
+      You are hereby called upon to {{demand}} within {{time_period}} days of receipt of this Notice, failing which my client shall be constrained to initiate appropriate legal proceedings against you, both civil and criminal, at your risk as to costs and consequences.
+
+      Yours faithfully,
+
+      {{advocate_name}}
+      Advocate
+      Enrolment No.: {{advocate_enrolment}}
+      Address: {{advocate_address}}
+
+  - id: nda_bilateral
+    body: |
+      NON-DISCLOSURE AGREEMENT
+      (Bilateral / Mutual)
+
+      This Non-Disclosure Agreement ("Agreement") is entered into as of {{execution_date}} ("Effective Date") by and between:
+
+      Party A: {{party_a_name}}, having its registered office/residing at {{party_a_address}} (hereinafter referred to as "Party A"), AND
+
+      Party B: {{party_b_name}}, having its registered office/residing at {{party_b_address}} (hereinafter referred to as "Party B").
+
+      Party A and Party B are collectively referred to as the "Parties."
+
+      RECITALS
+      WHEREAS, the Parties desire to explore a potential business relationship concerning {{purpose_of_disclosure}} (the "Purpose") and may disclose certain Confidential Information to each other.
+
+      NOW, THEREFORE, in consideration of the mutual covenants and agreements herein, the Parties agree as follows:
+
+      1. DEFINITION OF CONFIDENTIAL INFORMATION
+      "Confidential Information" means any non-public information, data, know-how, trade secrets, business plans, financial information, or technical data disclosed by either Party to the other Party, whether orally, in writing, or by any other means, that is designated as confidential or that reasonably should be understood to be confidential given the nature of the information and circumstances of disclosure.
+
+      2. OBLIGATIONS OF THE RECEIVING PARTY
+      Each Party, as a Receiving Party, agrees to:
+      (a) Hold all Confidential Information of the Disclosing Party in strict confidence;
+      (b) Not disclose such Confidential Information to any third party without the prior written consent of the Disclosing Party;
+      (c) Use the Confidential Information solely for the Purpose and for no other purpose;
+      (d) Protect the Confidential Information with at least the same degree of care it uses to protect its own confidential information, but in no event less than reasonable care.
+
+      3. EXCLUSIONS
+      The obligations under this Agreement shall not apply to information that:
+      (a) Is or becomes publicly available through no fault of the Receiving Party;
+      (b) Was already known to the Receiving Party prior to disclosure;
+      (c) Is independently developed by the Receiving Party without use of the Confidential Information;
+      (d) Is required to be disclosed by applicable law or court order, provided the Receiving Party gives prompt written notice to the Disclosing Party.
+
+      4. TERM
+      This Agreement shall be effective from the Effective Date and shall continue for a period of {{agreement_term}} years. The confidentiality obligations shall survive for {{survival_period}} years after the expiry or termination of this Agreement.
+
+      5. REMEDIES
+      The Parties acknowledge that any breach of this Agreement may cause irreparable harm for which monetary damages may be inadequate. Accordingly, the non-breaching Party shall be entitled to seek equitable relief, including injunction, in addition to all other remedies available at law.
+
+      6. GOVERNING LAW AND JURISDICTION
+      This Agreement shall be governed by the laws of India. Any disputes arising hereunder shall be subject to the exclusive jurisdiction of the courts at {{jurisdiction_city}}.
+
+      7. ENTIRE AGREEMENT
+      This Agreement constitutes the entire agreement between the Parties with respect to the subject matter hereof and supersedes all prior discussions and understandings.
+
+      IN WITNESS WHEREOF, the Parties have executed this Agreement as of the date first written above.
+
+      PARTY A: {{party_a_name}}                               PARTY B: {{party_b_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      Name: _________________________                         Name: _________________________
+
+      Designation: ___________________                        Designation: ___________________
+
+      Date: _________________________                         Date: _________________________
+
+  - id: service_agreement
+    body: |
+      SERVICE AGREEMENT
+
+      This Service Agreement ("Agreement") is made and entered into as of {{execution_date}} between:
+
+      Service Provider: {{provider_name}}, having its principal place of business at {{provider_address}} ("Service Provider"), AND
+
+      Client: {{client_name}}, having its principal place of business/residing at {{client_address}} ("Client").
+
+      1. SERVICES
+      The Service Provider agrees to provide the following services to the Client ("Services"):
+      {{scope_of_services}}
+
+      2. TERM
+      This Agreement shall commence on {{start_date}} and shall continue until {{end_date}}, unless earlier terminated as provided herein.
+
+      3. COMPENSATION
+      (a) The Client shall pay the Service Provider a fee of Rs. {{fee_amount}} (Rupees {{fee_amount_words}}) per {{payment_frequency}}.
+      (b) Payment shall be made within {{payment_due_days}} days of receipt of invoice.
+      (c) All payments are exclusive of applicable taxes (including GST), which shall be borne by the Client.
+
+      4. INTELLECTUAL PROPERTY
+      All deliverables created by the Service Provider under this Agreement shall be the exclusive property of the Client upon full payment of fees. The Service Provider retains ownership of its pre-existing intellectual property and tools.
+
+      5. CONFIDENTIALITY
+      Each Party shall keep confidential all proprietary information received from the other Party and shall not disclose it to any third party without prior written consent.
+
+      6. TERMINATION
+      Either Party may terminate this Agreement by giving {{notice_period}} days' prior written notice. Upon termination, the Client shall pay for all Services rendered up to the date of termination.
+
+      7. LIMITATION OF LIABILITY
+      The total liability of the Service Provider shall not exceed the fees paid by the Client in the {{liability_period}} months preceding the claim.
+
+      8. DISPUTE RESOLUTION
+      Any dispute arising out of this Agreement shall be first attempted to be resolved amicably. If unresolved within 30 days, the dispute shall be referred to arbitration under the Arbitration and Conciliation Act, 1996, with a sole arbitrator appointed by mutual consent. The seat of arbitration shall be {{arbitration_seat}}.
+
+      9. GOVERNING LAW
+      This Agreement shall be governed by and construed in accordance with the laws of India.
+
+      IN WITNESS WHEREOF, the Parties have executed this Agreement as of the date first written above.
+
+      SERVICE PROVIDER: {{provider_name}}                     CLIENT: {{client_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      Name: _________________________                         Name: _________________________
+
+      Date: _________________________                         Date: _________________________
+
+  - id: rental_agreement
+    body: |
+      LEAVE AND LICENSE AGREEMENT
+
+      This Leave and License Agreement ("Agreement") is executed on {{execution_date}} at {{place}} between:
+
+      Licensor: {{licensor_name}}, son/daughter/wife of {{licensor_guardian}}, residing at {{licensor_address}}, hereinafter referred to as the "Licensor" (which expression shall include legal heirs, executors, administrators and assigns), AND
+
+      Licensee: {{licensee_name}}, son/daughter/wife of {{licensee_guardian}}, residing at {{licensee_address}}, hereinafter referred to as the "Licensee" (which expression shall include legal heirs, executors, administrators and assigns).
+
+      WHEREAS the Licensor is the absolute owner of the premises situated at {{property_address}}, admeasuring approximately {{property_area}}, hereinafter referred to as the "Licensed Premises."
+
+      AND WHEREAS the Licensee has approached the Licensor for leave and license to use the Licensed Premises for residential/commercial purposes and the Licensor has agreed to give leave and license on the following terms.
+
+      TERMS AND CONDITIONS
+
+      1. LICENSE FEE: The Licensee shall pay to the Licensor a monthly license fee of Rs. {{monthly_rent}}/- (Rupees {{monthly_rent_words}}) per month. The license fee shall be paid by the {{payment_day}} day of each calendar month.
+
+      2. SECURITY DEPOSIT: The Licensee has paid to the Licensor a refundable security deposit of Rs. {{security_deposit}}/- (Rupees {{security_deposit_words}}), receipt whereof the Licensor hereby acknowledges. The deposit shall be refunded without interest upon expiry/termination of this Agreement, subject to deductions for any dues.
+
+      3. TERM: This license is granted for a period of {{license_term_months}} months commencing from {{commencement_date}} and expiring on {{expiry_date}}.
+
+      4. PERMITTED USE: The Licensed Premises shall be used solely for {{permitted_use}} purposes. The Licensee shall not sub-let, assign, or part with the possession of the Licensed Premises or any part thereof.
+
+      5. MAINTENANCE: The Licensee shall maintain the Licensed Premises in good condition. All minor repairs shall be the responsibility of the Licensee.
+
+      6. UTILITIES: The Licensee shall pay all electricity, water, and other utility charges directly to the concerned authorities.
+
+      7. TERMINATION: Either Party may terminate this Agreement by giving {{notice_period}} calendar months' prior written notice. In the event of breach of any conditions hereof, the Licensor may revoke the license forthwith.
+
+      8. GOVERNING LAW: This Agreement shall be subject to the applicable Rent Control Act and laws of the State of {{state_name}} and the jurisdiction of the courts at {{jurisdiction_city}}.
+
+      IN WITNESS WHEREOF the Parties hereto have set their hands on the day and year first above written.
+
+      LICENSOR                                                 LICENSEE
+      {{licensor_name}}                                        {{licensee_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      WITNESSES:
+      1. Name: _______________________ Signature: _______________________
+
+      2. Name: _______________________ Signature: _______________________
+
+  - id: employment_contract
+    body: |
+      EMPLOYMENT CONTRACT
+
+      This Employment Contract ("Contract") is entered into on {{execution_date}} between:
+
+      Employer: {{employer_name}}, a company/firm/entity incorporated under the laws of India, having its registered office at {{employer_address}} (hereinafter referred to as the "Employer"), AND
+
+      Employee: {{employee_name}}, son/daughter/wife of {{employee_guardian}}, residing at {{employee_address}} (hereinafter referred to as the "Employee").
+
+      1. DESIGNATION AND DEPARTMENT
+      The Employee is appointed as {{designation}} in the {{department}} department with effect from {{joining_date}}.
+
+      2. PROBATION
+      The Employee shall be on probation for a period of {{probation_period}} months. The probation may be extended at the Employer's discretion.
+
+      3. COMPENSATION
+      (a) The Employee shall receive a gross salary of Rs. {{gross_salary}}/- per month (Rupees {{gross_salary_words}}).
+      (b) The salary structure is as per the attached Schedule A.
+      (c) The Employer shall make statutory deductions (PF, ESI, TDS) as applicable.
+
+      4. WORKING HOURS
+      The Employee shall work {{working_hours}} hours per day, {{working_days}} days per week. The Employee may be required to work overtime as per company policy.
+
+      5. LEAVE
+      The Employee shall be entitled to leaves as per the Employer's Leave Policy, including {{annual_leave}} days of annual leave per calendar year.
+
+      6. CONFIDENTIALITY
+      The Employee agrees to maintain strict confidentiality of all proprietary and business information of the Employer during the term of employment and for {{confidentiality_period}} years thereafter.
+
+      7. NON-SOLICITATION
+      During the term of employment and for {{non_solicitation_period}} months after termination, the Employee shall not solicit or attempt to solicit any client, customer, or employee of the Employer.
+
+      8. INTELLECTUAL PROPERTY
+      All inventions, developments, works, or discoveries made by the Employee during the course of employment shall vest exclusively in the Employer.
+
+      9. TERMINATION
+      (a) By the Employer: The Employer may terminate this Contract by giving {{notice_period}} months' notice or payment of salary in lieu thereof. Termination for cause may be immediate.
+      (b) By the Employee: The Employee may resign by giving {{notice_period}} months' written notice.
+
+      10. GOVERNING LAW
+      This Contract shall be governed by and construed in accordance with the laws of India and the jurisdiction of the courts at {{jurisdiction_city}}.
+
+      IN WITNESS WHEREOF the Parties have executed this Contract.
+
+      EMPLOYER: {{employer_name}}                              EMPLOYEE: {{employee_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      Name: _________________________                         Name: _________________________
+
+      Designation: ___________________                        Date: _________________________
+
+      Date: _________________________
+
+  - id: partnership_deed
+    body: |
+      PARTNERSHIP DEED
+
+      This Partnership Deed ("Deed") is entered into on {{execution_date}} at {{place}} between the following persons who shall hereinafter be collectively referred to as "Partners":
+
+      1. {{partner_1_name}}, son/daughter/wife of {{partner_1_guardian}}, residing at {{partner_1_address}} ("Partner 1");
+      2. {{partner_2_name}}, son/daughter/wife of {{partner_2_guardian}}, residing at {{partner_2_address}} ("Partner 2");
+      (Add additional partners as required)
+
+      WHEREAS the Partners have agreed to carry on business in partnership under the name and style of "{{firm_name}}" on the terms and conditions set forth herein.
+
+      1. NAME AND PLACE OF BUSINESS
+      The firm shall carry on business under the name of "{{firm_name}}" with its principal place of business at {{firm_address}}.
+
+      2. NATURE OF BUSINESS
+      The business of the firm shall be {{nature_of_business}}.
+
+      3. COMMENCEMENT
+      The partnership shall commence from {{commencement_date}} and shall continue until dissolved by mutual consent or as provided herein.
+
+      4. CAPITAL CONTRIBUTION
+      (a) Partner 1 shall contribute Rs. {{partner_1_capital}}/- as capital.
+      (b) Partner 2 shall contribute Rs. {{partner_2_capital}}/- as capital.
+
+      5. PROFIT AND LOSS SHARING
+      (a) Net profits and losses of the firm shall be shared among the Partners in the following ratio:
+          Partner 1: {{partner_1_profit_share}}%
+          Partner 2: {{partner_2_profit_share}}%
+
+      6. MANAGEMENT
+      All Partners shall jointly manage the affairs of the firm. Major decisions shall require the consent of all Partners.
+
+      7. BANK ACCOUNT
+      The firm shall maintain a bank account in the name of the firm. Withdrawals shall be made jointly by {{bank_signatories}}.
+
+      8. ACCOUNTS AND AUDIT
+      The firm shall maintain proper books of account and the same shall be audited annually.
+
+      9. DISSOLUTION
+      The partnership may be dissolved by mutual consent of all Partners or in accordance with the Indian Partnership Act, 1932.
+
+      IN WITNESS WHEREOF the Partners have set their hands on this Deed.
+
+      Partner 1: {{partner_1_name}}                           Partner 2: {{partner_2_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      Date: _________________________                         Date: _________________________
+
+      WITNESSES:
+      1. Name: _______________________ Signature: _______________________
+
+      2. Name: _______________________ Signature: _______________________
+
+  - id: sale_deed
+    body: |
+      SALE DEED
+
+      This Sale Deed ("Deed") is executed on {{execution_date}} at {{place}} by:
+
+      VENDOR: {{vendor_name}}, son/daughter/wife of {{vendor_guardian}}, aged about {{vendor_age}} years, residing at {{vendor_address}}, hereinafter referred to as the "Vendor" (which expression shall include legal heirs, successors, representatives and assigns), AND
+
+      PURCHASER: {{purchaser_name}}, son/daughter/wife of {{purchaser_guardian}}, aged about {{purchaser_age}} years, residing at {{purchaser_address}}, hereinafter referred to as the "Purchaser" (which expression shall include legal heirs, successors, representatives and assigns).
+
+      WHEREAS the Vendor is the absolute owner and in possession of the immovable property described in the Schedule below ("Said Property"), vested in the Vendor by virtue of {{title_document}} dated {{title_date}}.
+
+      AND WHEREAS the Vendor has agreed to sell and the Purchaser has agreed to purchase the Said Property for a total consideration of Rs. {{sale_consideration}}/- (Rupees {{sale_consideration_words}}) on the following terms:
+
+      1. CONSIDERATION: The total sale consideration of Rs. {{sale_consideration}}/- has been paid by the Purchaser to the Vendor as follows:
+         (a) Advance paid: Rs. {{advance_paid}}/- on {{advance_date}};
+         (b) Balance paid on date of this Deed: Rs. {{balance_paid}}/-.
+         The Vendor hereby acknowledges receipt of the full consideration.
+
+      2. TITLE AND POSSESSION: The Vendor hereby conveys, transfers, and assures the Said Property to the Purchaser absolutely and forever. Vacant and peaceful possession of the Said Property has been delivered to the Purchaser on the date of execution of this Deed.
+
+      3. ENCUMBRANCES: The Vendor declares that the Said Property is free from all encumbrances, mortgages, charges, lien, attachments, or any other claim whatsoever.
+
+      4. WARRANTY OF TITLE: The Vendor covenants to defend the title of the Purchaser against all claims and demands whatsoever.
+
+      SCHEDULE OF PROPERTY:
+      {{property_schedule}}
+
+      IN WITNESS WHEREOF the Parties have signed this Deed.
+
+      VENDOR: {{vendor_name}}                                  PURCHASER: {{purchaser_name}}
+
+      Signature: _____________________                        Signature: _____________________
+
+      WITNESSES:
+      1. Name: _______________________ Signature: _______________________
+
+      2. Name: _______________________ Signature: _______________________
+
+  - id: habeas_corpus_writ
+    body: |
+      IN THE HIGH COURT AT {{high_court_name}}
+      CONSTITUTIONAL WRIT JURISDICTION
+      Writ Petition (Criminal) No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      State of {{state_name}} & Ors.                           …Respondents
+
+      Petition under Article 226 of the Constitution of India for issuance of a Writ in the nature of Habeas Corpus
+
+      The humble Petitioner above named most respectfully submits as under:
+      1. That the Petitioner is a citizen of India and approaches this Hon'ble Court on behalf of the detenu {{detenu_name}}, who is in illegal and unlawful detention since {{detention_date}}.
+      2. That the detenu was taken into custody at {{detention_place}} without compliance with Article 22 of the Constitution of India or statutory safeguards.
+      3. That the continued detention is violative of the fundamental right to life and personal liberty guaranteed under Article 21 of the Constitution of India.
+      4. That the Petitioner has no other equally efficacious and speedy remedy.
+
+      PRAYER: It is therefore most respectfully prayed that this Hon'ble Court may be pleased to issue a Writ of Habeas Corpus directing the Respondents to produce {{detenu_name}} forthwith before this Hon'ble Court and set him/her at liberty.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+
+      Through:
+      {{advocate_name}}, Advocate
+
+  - id: mandamus_certiorari_writ
+    body: |
+      IN THE HIGH COURT AT {{high_court_name}}
+      CONSTITUTIONAL WRIT JURISDICTION
+      Writ Petition (Civil) No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      {{respondent_authority}} & Ors.                          …Respondents
+
+      Petition under Articles 226 and 227 of the Constitution of India for issuance of a Writ of Mandamus and/or Certiorari
+
+      Most respectfully submitted:
+      1. That the Petitioner is aggrieved by the impugned order/inaction dated {{impugned_order_date}} passed by Respondent No. 1 regarding {{subject_matter}}.
+      2. That the impugned action is arbitrary, ultra vires, violative of Articles 14 and 19 of the Constitution of India, and contrary to principles of natural justice.
+      3. That despite formal representation dated {{representation_date}}, the Respondents have failed to discharge their statutory public duty.
+      4. That the Petitioner has no alternative, efficacious, or speedy statutory remedy.
+
+      PRAYER: It is prayed that this Hon'ble Court be pleased to issue a Writ of Certiorari quashing the impugned order dated {{impugned_order_date}} and a Writ of Mandamus commanding the Respondents to {{prayer_relief}}.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+
+      VERIFICATION & AFFIDAVIT: Verified at {{place}} on {{filing_date}}.
+
+  - id: public_interest_litigation
+    body: |
+      IN THE HIGH COURT AT {{high_court_name}}
+      PUBLIC INTEREST LITIGATION JURISDICTION
+      W.P. (PIL) No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      Union of India / State of {{state_name}} & Ors.          …Respondents
+
+      Public Interest Litigation under Article 226 of the Constitution of India
+
+      The Petitioner above named most respectfully submits:
+      1. That the Petitioner is a public-spirited citizen with no personal, pecuniary, or private interest in the outcome of this litigation.
+      2. That the present petition raises an urgent matter of public importance concerning {{public_issue_summary}} affecting citizens at {{affected_area}}.
+      3. That the inaction of the Respondent authorities violates fundamental rights under Articles 14 and 21 of the Constitution of India and statutory duties under {{applicable_statute}}.
+      4. That prior representation dated {{representation_date}} yielded no remedial action.
+
+      PRAYER: It is prayed that this Hon'ble Court may be pleased to issue appropriate writs, orders, or directions commanding the Respondents to {{prayer_relief}} in the larger public interest.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+
+  - id: slp_article_136
+    body: |
+      IN THE SUPREME COURT OF INDIA
+      CIVIL / CRIMINAL APPELLATE JURISDICTION
+      Special Leave Petition ({{slp_category}}) No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      {{respondent_name}}                                      …Respondent
+
+      Petition for Special Leave to Appeal under Article 136 of the Constitution of India against the impugned final judgment and order dated {{impugned_order_date}} passed by the Hon'ble High Court at {{high_court_name}} in {{high_court_case_no}}
+
+      QUESTIONS OF LAW:
+      1. Whether the Hon'ble High Court erred in law in holding that {{question_of_law_1}}?
+      2. Whether the impugned judgment is contrary to settled principles laid down by this Hon'ble Court regarding {{question_of_law_2}}?
+
+      GROUNDS:
+      A. Because the impugned judgment suffers from manifest illegality and non-consideration of material record.
+      B. Because substantial questions of law of general public importance arise for consideration.
+
+      PRAYER: It is most respectfully prayed that this Hon'ble Court may be pleased to grant Special Leave to Appeal against the impugned judgment dated {{impugned_order_date}} and set aside the same.
+
+      Date: {{filing_date}}                                    ADVOCATE-ON-RECORD
+      Place: New Delhi
+
+  - id: review_petition_137
+    body: |
+      IN THE HON'BLE COURT OF {{court_name}} AT {{district}}
+      Review Petition No. {{case_no}} of {{year}}
+      IN
+      {{original_case_title}} (Decided on {{judgment_date}})
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Review Petitioner
+                                        versus
+      {{respondent_name}}                                      …Respondent
+
+      Review Petition under Article 137 of the Constitution of India / Order XLVII Rule 1 read with Section 114 of the Code of Civil Procedure, 1908
+
+      Most respectfully submitted:
+      1. That this Hon'ble Court passed the judgment/order dated {{judgment_date}} in the above matter.
+      2. That there is an error apparent on the face of the record inasmuch as {{error_apparent_on_record}}.
+      3. That despite due diligence, the material document/fact regarding {{new_evidence_or_ground}} could not be placed before the Court at the time of hearing.
+      4. That this petition is filed within the prescribed limitation period.
+
+      PRAYER: It is prayed that this Hon'ble Court may be pleased to review and recall/modify the judgment/order dated {{judgment_date}} in the interest of justice.
+
+      Date: {{filing_date}}                                    REVIEW PETITIONER
+      Place: {{place}}
+
+  - id: quashing_petition_482
+    body: |
+      IN THE HIGH COURT AT {{high_court_name}}
+      CRIMINAL MISCELLANEOUS JURISDICTION
+      Criminal Misc. Petition No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}                                       …Petitioner
+                                        versus
+      State of {{state_name}} & Anr.                           …Respondents
+
+      Petition under Section 482 of the Code of Criminal Procedure, 1973 (corresponding Section 528 of BNSS, 2023) for Quashing of FIR / Criminal Proceedings
+
+      Most respectfully submitted:
+      1. That the Petitioner seeks quashing of FIR No. {{fir_no}} dated {{fir_date}}, PS {{police_station}}, registered under Sections {{sections}}, and all consequential proceedings pending before {{trial_court}}.
+      2. That even if the allegations in the FIR are taken at their face value, no cognizable offence is disclosed against the Petitioner, and the dispute is purely {{dispute_nature}} in nature.
+      3. That continuation of the criminal proceedings amounts to abuse of the process of law under the parameters laid down in State of Haryana vs. Bhajan Lal.
+      4. That {{additional_ground}}.
+
+      PRAYER: It is therefore prayed that this Hon'ble Court may be pleased to quash FIR No. {{fir_no}} dated {{fir_date}} at PS {{police_station}} and all proceedings arising therefrom.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+
+  - id: consumer_complaint
+    body: |
+      BEFORE THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION AT {{district}}
+      Consumer Complaint No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{complainant_name}}, residing at {{complainant_address}} …Complainant
+                                        versus
+      {{opposite_party_name}}, having office at {{opposite_party_address}} …Opposite Party
+
+      Complaint under Section 35 of the Consumer Protection Act, 2019
+
+      Most respectfully submitted:
+      1. That the Complainant is a "consumer" within the meaning of Section 2(7) of the Consumer Protection Act, 2019, having purchased/availed {{goods_or_service}} on {{transaction_date}} for a consideration of Rs. {{consideration_amount}}/-.
+      2. That the Opposite Party committed gross deficiency in service and unfair trade practice inasmuch as {{deficiency_details}}.
+      3. That despite written complaint/legal notice dated {{notice_date}}, the Opposite Party failed to redress the grievance.
+      4. That the cause of action arose within the territorial and pecuniary jurisdiction of this Hon'ble Commission.
+
+      PRAYER: It is prayed that the Opposite Party be directed to refund/pay Rs. {{claim_amount}}/- along with interest, Rs. {{compensation_amount}}/- towards compensation for mental agony, and litigation costs.
+
+      Date: {{filing_date}}                                    COMPLAINANT
+      Place: {{place}}
+
+  - id: caveat_petition_148a
+    body: |
+      IN THE COURT OF {{court_name}} AT {{district}}
+      Caveat Petition No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{caveator_name}}, residing at {{caveator_address}}        …Caveator
+                                        versus
+      {{expected_applicant_name}}, residing at {{expected_applicant_address}} …Expected Applicant / Respondent
+
+      Caveat Petition under Section 148A of the Code of Civil Procedure, 1908
+
+      Most respectfully submitted:
+      1. That the Caveator anticipates that the Expected Applicant may institute a suit/appeal/application before this Hon'ble Court concerning {{subject_matter}} and seek ex parte interim orders against the Caveator.
+      2. That the Caveator has a vital legal interest in the matter and seeks an opportunity of being heard before any interim order is passed.
+      3. That a copy of this Caveat Petition has been served upon the Expected Applicant by registered post on {{service_date}}.
+
+      PRAYER: It is prayed that this Hon'ble Court be pleased to lodge this Caveat and direct notice to the Caveator before passing any order on any application moved by the Expected Applicant.
+
+      Date: {{filing_date}}                                    CAVEATOR
+      Place: {{place}}
+
+  - id: vakalatnama
+    body: |
+      VAKALATNAMA
+      IN THE COURT OF {{court_name}} AT {{district}}
+      Case No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{first_party_name}}                                      …Petitioner / Plaintiff
+                                        versus
+      {{opposite_party_name}}                                   …Respondent / Defendant
+
+      KNOW ALL TO WHOM THESE PRESENTS SHALL COME that I/We, {{client_name}}, the {{party_role}} in the above-noted matter, do hereby appoint and retain {{advocate_name}}, Advocate (Enrolment No. {{advocate_enrolment}}), to appear, act, and plead on my/our behalf in the aforesaid proceedings and all connected applications, appeals, or executions thereof.
+      I/We hereby authorize the said Advocate to sign pleadings, petitions, compromises, withdraw suits/petitions, deposit and withdraw money/documents, and do all lawful acts necessary for the conduct of the case, and I/We agree to ratify all acts done by the said Advocate in good faith.
+
+      Executed at {{place}} on this {{filing_date}}.
+
+      Accepted:
+      {{advocate_name}}, Advocate                              CLIENT / EXECUTANT
+      Enrolment No.: {{advocate_enrolment}}                    {{client_name}}
+
+  - id: contested_divorce_13
+    body: |
+      IN THE COURT OF THE PRINCIPAL JUDGE, FAMILY COURT AT {{district}}
+      Matrimonial Suit No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{petitioner_name}}, residing at {{petitioner_address}}   …Petitioner
+                                        versus
+      {{respondent_name}}, residing at {{respondent_address}}   …Respondent
+
+      Petition for Dissolution of Marriage by Decree of Divorce under Section 13(1) of the Hindu Marriage Act, 1955
+
+      Most respectfully submitted:
+      1. That the marriage between the Petitioner and the Respondent was solemnised on {{marriage_date}} at {{marriage_place}} according to Hindu rites and ceremonies.
+      2. That after marriage, the parties cohabited at {{matrimonial_home}}.
+      3. That the Respondent has treated the Petitioner with cruelty / deserted the Petitioner for a continuous period of more than two years since {{separation_date}} inasmuch as {{matrimonial_grounds}}.
+      4. That the petition is not presented in collusion with the Respondent, and this Hon'ble Court has jurisdiction as the parties last resided together within its local limits.
+
+      PRAYER: It is therefore prayed that this Hon'ble Court may be pleased to pass a decree of divorce dissolving the marriage between the Petitioner and the Respondent under Section 13(1) of the Hindu Marriage Act, 1955.
+
+      Date: {{filing_date}}                                    PETITIONER
+      Place: {{place}}
+
+      VERIFICATION: Verified at {{place}} on {{filing_date}}.
+
+  - id: domestic_violence_12
+    body: |
+      IN THE COURT OF THE JUDICIAL MAGISTRATE FIRST CLASS AT {{district}}
+      Misc. Criminal Case No. {{case_no}} of {{year}}
+      IN THE MATTER OF:
+      {{aggrieved_person_name}}, residing at {{aggrieved_address}} …Aggrieved Person
+                                        versus
+      {{respondent_name}} & Ors.                               …Respondents
+
+      Application under Section 12 read with Sections 18, 19, 20, and 22 of the Protection of Women from Domestic Violence Act, 2005
+
+      Most respectfully submitted:
+      1. That the Aggrieved Person is in a domestic relationship with Respondent No. 1 as {{relationship_status}} since {{marriage_or_relationship_date}}.
+      2. That the Respondents have subjected the Aggrieved Person to physical, verbal, emotional, and economic abuse as detailed in {{incident_summary}}.
+      3. That the Aggrieved Person has no independent source of income and requires immediate protection, residence, and monetary relief of Rs. {{monetary_relief_amount}}/- per month.
+
+      PRAYER: It is prayed that this Hon'ble Court be pleased to grant Protection Order (Sec. 18), Residence Order (Sec. 19), Monetary Relief (Sec. 20), and Compensation (Sec. 22) in favour of the Aggrieved Person.
+
+      Date: {{filing_date}}                                    AGGRIEVED PERSON
+      Place: {{place}}
+
+  - id: arbitration_notice_21
+    body: |
+      LEGAL NOTICE INVOKING ARBITRATION
+      (Under Section 21 of the Arbitration and Conciliation Act, 1996)
+
+      Date: {{notice_date}}
+      To,
+      {{recipient_name}}
+      {{recipient_address}}
+
+      Subject: Notice invoking Arbitration Clause {{arbitration_clause_no}} of Agreement dated {{agreement_date}}
+
+      Sir/Madam,
+      Under instructions from and on behalf of my client {{claimant_name}}, having office at {{claimant_address}}, I state as under:
+      1. That the parties executed {{agreement_title}} dated {{agreement_date}}, wherein Clause {{arbitration_clause_no}} provides for resolution of disputes through arbitration seated at {{arbitration_seat}}.
+      2. That disputes and differences have arisen between the parties regarding {{dispute_summary}}, resulting in an outstanding claim of Rs. {{claim_amount}}/-.
+      3. That despite reminders dated {{reminder_date}}, you have failed to resolve the disputes.
+      4. Accordingly, my client hereby invokes arbitration under Section 21 of the Arbitration and Conciliation Act, 1996 and proposes {{proposed_arbitrator}} as Sole Arbitrator. Kindly concur within 30 days of receipt hereof.
+
+      Yours faithfully,
+      {{advocate_name}}, Advocate
+      Enrolment No.: {{advocate_enrolment}}
+
+  - id: mou_agreement
+    body: |
+      MEMORANDUM OF UNDERSTANDING
+
+      This Memorandum of Understanding ("MoU") is executed on {{execution_date}} at {{place}} by and between:
+
+      First Party: {{party_a_name}}, having its office/residing at {{party_a_address}} ("First Party"), AND
+
+      Second Party: {{party_b_name}}, having its office/residing at {{party_b_address}} ("Second Party").
+
+      RECITALS
+      WHEREAS the Parties intend to collaborate on {{project_or_purpose}} on the broad understanding recorded herein.
+
+      1. SCOPE OF UNDERSTANDING: The Parties agree to cooperate on {{scope_of_cooperation}} in good faith.
+      2. ROLES & RESPONSIBILITIES: The First Party shall undertake {{party_a_obligations}}, and the Second Party shall undertake {{party_b_obligations}}.
+      3. DURATION: This MoU shall remain valid for {{duration_months}} months from {{execution_date}} unless extended in writing or superseded by a definitive agreement.
+      4. CONFIDENTIALITY: Neither Party shall disclose confidential commercial or technical data exchanged under this MoU without prior written consent.
+      5. GOVERNING LAW: This MoU shall be governed by the laws of India with courts at {{jurisdiction_city}} having jurisdiction.
+
+      IN WITNESS WHEREOF, the Parties have executed this MoU on the date first written above.
+
+      FIRST PARTY: {{party_a_name}}                            SECOND PARTY: {{party_b_name}}
+      Signature: _____________________                         Signature: _____________________
+
+  - id: lease_deed
+    body: |
+      LEASE DEED
+
+      This Lease Deed is made and executed on {{execution_date}} at {{place}} between:
+
+      LESSOR: {{lessor_name}}, son/daughter/wife of {{lessor_guardian}}, residing at {{lessor_address}} ("Lessor"), AND
+
+      LESSEE: {{lessee_name}}, son/daughter/wife of {{lessee_guardian}}, residing at {{lessee_address}} ("Lessee").
+
+      1. DEMISED PREMISES: The Lessor hereby leases to the Lessee the premises situated at {{property_address}}, admeasuring {{property_area}}, for {{permitted_use}} purposes.
+      2. LEASE TERM: The lease is granted under the Transfer of Property Act, 1882 for a fixed period of {{lease_term_years}} years commencing on {{commencement_date}} and ending on {{expiry_date}}.
+      3. MONTHLY RENT & ESCALATION: The Lessee shall pay monthly rent of Rs. {{monthly_rent}}/- by the {{payment_day}} of each month, subject to an annual escalation of {{escalation_percent}}%.
+      4. SECURITY DEPOSIT: The Lessee has deposited Rs. {{security_deposit}}/- as interest-free refundable security deposit.
+      5. TERMINATION & LOCK-IN: Subject to a lock-in period of {{lock_in_months}} months, either Party may terminate by {{notice_period}} months' written notice.
+      6. GOVERNING LAW: Governed by the laws of India and courts at {{jurisdiction_city}}.
+
+      LESSOR: {{lessor_name}}                                  LESSEE: {{lessee_name}}
+      Signature: _____________________                         Signature: _____________________
+
+      WITNESSES:
+      1. {{witness_1_name}}                                    2. {{witness_2_name}}
+
+  - id: gift_deed
+    body: |
+      GIFT DEED
+
+      This Deed of Gift is executed on {{execution_date}} at {{place}} by:
+
+      DONOR: {{donor_name}}, son/daughter/wife of {{donor_guardian}}, aged {{donor_age}} years, residing at {{donor_address}} ("Donor"), IN FAVOUR OF
+
+      DONEE: {{donee_name}}, son/daughter/wife of {{donee_guardian}}, aged {{donee_age}} years, residing at {{donee_address}} ("Donee"), being the {{relationship_to_donor}} of the Donor.
+
+      1. VOLUNTARY GIFT: Out of natural love and affection and without any monetary consideration, the Donor hereby voluntarily gifts, conveys, and transfers unto the Donee all right, title, and interest in the property described in the Schedule below under Section 122 of the Transfer of Property Act, 1882.
+      2. DELIVERY OF POSSESSION & ACCEPTANCE: Vacant and peaceful possession has been delivered to the Donee, who hereby accepts the gift during the lifetime of the Donor.
+      3. FREEDOM FROM ENCUMBRANCES: The Donor declares that the gifted property is free from all charges, mortgages, and encumbrances.
+      4. VALUATION: For stamp duty purposes, the property is valued at Rs. {{property_value}}/-.
+
+      SCHEDULE OF PROPERTY:
+      {{property_schedule}}
+
+      IN WITNESS WHEREOF, the Donor and Donee have signed this Gift Deed.
+
+      DONOR: {{donor_name}}                                    DONEE: {{donee_name}}
+      Signature: _____________________                         Signature: _____________________
+
+      WITNESSES:
+      1. {{witness_1_name}}                                    2. {{witness_2_name}}
+
+  - id: will_testament
+    body: |
+      LAST WILL AND TESTAMENT
+
+      I, {{testator_name}}, son/daughter/wife of {{testator_guardian}}, aged {{testator_age}} years, residing at {{testator_address}}, being of sound mind, memory, and understanding, without any coercion or undue influence, do hereby make, publish, and declare this to be my Last Will and Testament under the Indian Succession Act, 1925, revoking all earlier Wills and Codicils made by me.
+
+      1. EXECUTOR APPOINTMENT: I appoint {{executor_name}}, residing at {{executor_address}}, as the Executor of this Will.
+      2. DETAILS OF ASSETS & BEQUESTS:
+         (a) Immovable Property at {{immovable_property_details}} shall devolve absolutely upon {{beneficiary_1_name}} ({{beneficiary_1_relation}}).
+         (b) Movable assets, bank accounts, and investments described as {{movable_assets_details}} shall devolve upon {{beneficiary_2_name}} ({{beneficiary_2_relation}}).
+         (c) Residuary estate, if any, shall pass to {{residuary_beneficiary}}.
+      3. DEBTS & EXPENSES: All my lawful debts and funeral expenses shall be paid first out of my estate.
+
+      IN WITNESS WHEREOF I have signed this Will at {{place}} on {{execution_date}}.
+
+      TESTATOR: {{testator_name}}
+      Signature: _____________________
+
+      ATTESTING WITNESSES (signed in presence of Testator and each other):
+      1. Name: {{witness_1_name}}   Address: {{witness_1_address}}   Signature: _______________
+      2. Name: {{witness_2_name}}   Address: {{witness_2_address}}   Signature: _______________
+
+  - id: indemnity_bond
+    body: |
+      INDEMNITY BOND
+
+      This Indemnity Bond is executed on {{execution_date}} at {{place}} by:
+
+      INDEMNIFIER: {{indemnifier_name}}, son/daughter/wife of {{indemnifier_guardian}}, residing at {{indemnifier_address}} ("Indemnifier"), IN FAVOUR OF
+
+      INDEMNITEE: {{indemnitee_name}}, having its office/residing at {{indemnitee_address}} ("Indemnitee").
+
+      WHEREAS {{recital_circumstances}} and the Indemnitee has agreed to act upon the request of the Indemnifier subject to execution of this Indemnity Bond under Section 124 of the Indian Contract Act, 1872.
+
+      NOW THIS BOND WITNESSETH that the Indemnifier hereby unconditionally undertakes to indemnify and keep harmless the Indemnitee, its successors, and assigns against all losses, damages, claims, demands, costs, and legal proceedings up to Rs. {{indemnity_limit}}/- arising out of {{indemnified_subject}}.
+
+      IN WITNESS WHEREOF the Indemnifier has executed this Bond on {{execution_date}}.
+
+      INDEMNIFIER: {{indemnifier_name}}
+      Signature: _____________________
+
+      WITNESSES:
+      1. {{witness_1_name}}                                    2. {{witness_2_name}}
