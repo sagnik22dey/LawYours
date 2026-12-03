@@ -98,6 +98,12 @@ export interface ClientSubscriptionInfo {
   drafts_used?: number;
   drafts_limit?: number;
   member_queries_used?: number;
+  trial?: boolean;
+  briefs_synthesized?: number;
+  briefs_synthesized_limit?: number;
+  drafts_created?: number;
+  drafts_created_limit?: number;
+  trial_expired?: boolean;
   allow_offline_local?: boolean;
   pending_upgrade: {
     id: number;
@@ -532,6 +538,7 @@ export interface SyncSettingsStatus {
   last_synced_at: string | null;
   device_id: string;
   calendar_pii_minimized: boolean;
+  audit_retention_days: number;
   audit_logs: SyncAuditEntry[];
 }
 
@@ -1006,10 +1013,72 @@ export async function restoreCase(caseId: number): Promise<void> {
 }
 
 /**
+ * Starts or resumes the 7-day guest trial bound to this device.
+ */
+export async function startGuestTrial(): Promise<{ guest_token: string; subscription: ClientSubscriptionInfo }> {
+  return callTauri<{ guest_token: string; subscription: ClientSubscriptionInfo }>("start_guest_trial_cmd");
+}
+
+/**
+ * Fetches current guest trial usage counters.
+ */
+export async function getGuestTrial(): Promise<{ subscription: ClientSubscriptionInfo } | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return callTauri<{ subscription: ClientSubscriptionInfo }>("get_guest_trial_cmd").catch(() => null);
+}
+
+/**
+ * Returns the stored guest trial token, or null when the user uses Google sign-in.
+ */
+export async function getGuestTrialToken(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return callTauri<string | null>("get_guest_trial_token_cmd").catch(() => null);
+}
+
+/**
+ * Drops the stored guest trial token when switching to a Google account.
+ */
+export async function clearGuestTrial(): Promise<void> {
+  return callTauri<void>("clear_guest_trial_cmd");
+}
+
+/**
+ * Reports a saved draft so trial draft-creation caps stay server-authoritative.
+ */
+export async function reportTrialDraftCreated(): Promise<{ counted: boolean; subscription?: ClientSubscriptionInfo }> {
+  if (!isTauriRuntime()) {
+    return { counted: false };
+  }
+  return callTauri<{ counted: boolean; subscription?: ClientSubscriptionInfo }>("report_trial_draft_created_cmd");
+}
+
+/**
+ * Reports a successful brief synthesis for trial accounting.
+ */
+export async function reportTrialBriefBuilt(): Promise<{ counted: boolean; subscription?: ClientSubscriptionInfo }> {
+  if (!isTauriRuntime()) {
+    return { counted: false };
+  }
+  return callTauri<{ counted: boolean; subscription?: ClientSubscriptionInfo }>("report_trial_brief_built_cmd")
+    .catch(() => ({ counted: false }));
+}
+
+/**
  * Permanently purges cases deleted more than 30 days ago.
  */
 export async function purgeDeletedCases(): Promise<number> {
   return callTauri<number>("purge_deleted_cases");
+}
+
+/**
+ * Permanently deletes one matter from the recycle bin, bypassing the 30-day retention window.
+ */
+export async function purgeCasePermanently(caseId: number): Promise<void> {
+  return callTauri<void>("purge_case_permanently", { caseId });
 }
 
 /**
@@ -1592,6 +1661,19 @@ export async function completeMobileGoogleAuth(callbackUrl: string): Promise<Goo
 }
 
 /**
+ * Opens the Google authorization URL in the device's external browser on Android (WebView OAuth is blocked by Google).
+ */
+export function openAuthUrlInBrowser(url: string): void {
+  const bridge = (window as unknown as { LawYoursAndroidBrowser?: { openUrl?: (u: string) => void } })
+    .LawYoursAndroidBrowser;
+  if (bridge?.openUrl) {
+    bridge.openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/**
  * Disconnects the Google account and revokes stored OAuth tokens.
  */
 export async function disconnectGoogleAccount(): Promise<void> {
@@ -1621,6 +1703,7 @@ export async function getSyncSettings(): Promise<SyncSettingsStatus> {
       last_synced_at: null,
       device_id: "preview-device",
       calendar_pii_minimized: true,
+      audit_retention_days: 15,
       audit_logs: [],
     };
   }
@@ -1632,6 +1715,20 @@ export async function getSyncSettings(): Promise<SyncSettingsStatus> {
  */
 export async function setSyncPassphrase(passphrase: string): Promise<void> {
   return callTauri<void>("set_sync_passphrase", { passphrase });
+}
+
+/**
+ * Sets the audit log retention window in days and prunes entries older than it.
+ */
+export async function setAuditRetention(days: number): Promise<void> {
+  return callTauri<void>("set_audit_retention", { days });
+}
+
+/**
+ * Deletes audit log entries older than the given number of days.
+ */
+export async function deleteAuditLogsOlderThan(days: number): Promise<number> {
+  return callTauri<number>("delete_audit_logs_older_than", { days });
 }
 
 /**

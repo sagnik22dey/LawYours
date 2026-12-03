@@ -5,7 +5,10 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -29,10 +32,23 @@ class MainActivity : TauriActivity() {
   private var pendingOAuthUrl: String? = null
   private var speechRecognizer: SpeechRecognizer? = null
   private var pendingVoiceLang: String? = null
+  private var currentVoiceLang: String = "en-IN"
+  private var voiceIntent: Intent? = null
+  private var voiceActive = false
+  private var voiceStopping = false
+  private var lastSoundAt = 0L
+  private var silenceWatchdog: Runnable? = null
+  private var lastPartialText: String = ""
+  private val accumulatedSpeech = StringBuilder()
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   companion object {
     private const val REQ_RECORD_AUDIO = 4101
     private const val REQ_SPEECH_INTENT = 4102
+    private const val SILENCE_LIMIT_MS = 8000L
+    private const val RESTART_DELAY_MS = 400L
+    private const val STOP_GRACE_MS = 900L
+    private const val RMS_SOUND_THRESHOLD = 0.5f
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,6 +75,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     activeWebView = webView
     webView.addJavascriptInterface(LawYoursVoiceBridge(), "LawYoursAndroidVoice")
+    webView.addJavascriptInterface(BrowserBridge(), "LawYoursAndroidBrowser")
     pendingOAuthUrl?.let { url ->
       pendingOAuthUrl = null
       dispatchOAuthUrl(url)
@@ -83,7 +100,7 @@ class MainActivity : TauriActivity() {
       if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
         startNativeSpeechInternal(lang)
       } else {
-        dispatchVoiceEvent("", true, "Microphone permission denied. Enable Microphone access in Android Settings.")
+        dispatchVoiceEvent("", true, "Microphone permission denied. Enable Microphone access in Android Settings.", true)
       }
     }
   }
@@ -95,15 +112,23 @@ class MainActivity : TauriActivity() {
       if (resultCode == Activity.RESULT_OK) {
         val matches = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
         val spoken = matches?.firstOrNull()?.trim() ?: ""
-        dispatchVoiceEvent(spoken, true, null)
+        dispatchVoiceEvent(spoken, true, null, true)
       } else {
-        dispatchVoiceEvent("", true, "Voice capture cancelled.")
+        dispatchVoiceEvent("", true, "Voice capture cancelled.", true)
       }
     }
   }
 
   override fun onDestroy() {
-    speechRecognizer?.destroy()
+    voiceActive = false
+    voiceStopping = true
+    stopSilenceWatchdog()
+    mainHandler.removeCallbacksAndMessages(null)
+    try {
+      speechRecognizer?.cancel()
+      speechRecognizer?.destroy()
+    } catch (_: Exception) {
+    }
     speechRecognizer = null
     super.onDestroy()
   }
@@ -132,13 +157,16 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  private fun dispatchVoiceEvent(text: String, isFinal: Boolean, error: String?) {
+  private fun dispatchVoiceEvent(text: String, isFinal: Boolean, error: String?, done: Boolean = false) {
     val wv = activeWebView ?: return
     val payload = JSONObject().apply {
       put("text", text)
       put("isFinal", isFinal)
       if (error != null) {
         put("error", error)
+      }
+      if (done) {
+        put("done", true)
       }
     }.toString()
     wv.post {
@@ -147,6 +175,189 @@ class MainActivity : TauriActivity() {
         null
       )
     }
+  }
+
+  private val recognitionListener = object : RecognitionListener {
+    override fun onReadyForSpeech(params: Bundle?) {}
+
+    override fun onBeginningOfSpeech() {
+      lastSoundAt = System.currentTimeMillis()
+    }
+
+    override fun onRmsChanged(rmsdB: Float) {
+      if (rmsdB > RMS_SOUND_THRESHOLD) {
+        lastSoundAt = System.currentTimeMillis()
+      }
+    }
+
+    override fun onBufferReceived(buffer: ByteArray?) {}
+
+    override fun onEndOfSpeech() {}
+
+    override fun onError(error: Int) {
+      if (!voiceActive && !voiceStopping) {
+        return
+      }
+      when (error) {
+        SpeechRecognizer.ERROR_NO_MATCH,
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> handleNoSpeech()
+
+        SpeechRecognizer.ERROR_CLIENT,
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> restartListening()
+
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+          finishVoiceSession("Microphone permission required. Enable Microphone access in Android Settings.")
+
+        SpeechRecognizer.ERROR_NETWORK,
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+          finishVoiceSession("Network error during speech recognition.")
+
+        SpeechRecognizer.ERROR_AUDIO ->
+          finishVoiceSession("Audio recording error.")
+
+        else -> finishVoiceSession("Speech recognition stopped (code $error).")
+      }
+    }
+
+    override fun onResults(results: Bundle?) {
+      val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+      val spoken = matches?.firstOrNull()?.trim() ?: ""
+      lastPartialText = ""
+      if (spoken.isNotEmpty()) {
+        if (accumulatedSpeech.isNotEmpty()) {
+          accumulatedSpeech.append(' ')
+        }
+        accumulatedSpeech.append(spoken)
+        dispatchVoiceEvent(spoken, true, null)
+      }
+      if (voiceStopping) {
+        dispatchDone()
+        return
+      }
+      if (!voiceActive) {
+        return
+      }
+      if (spoken.isEmpty()) {
+        handleNoSpeech()
+      } else {
+        restartListening()
+      }
+    }
+
+    override fun onPartialResults(partialResults: Bundle?) {
+      val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+      val partial = matches?.firstOrNull()?.trim() ?: ""
+      if (partial.isNotEmpty()) {
+        lastPartialText = partial
+        lastSoundAt = System.currentTimeMillis()
+        dispatchVoiceEvent(partial, false, null)
+      }
+    }
+
+    override fun onEvent(eventType: Int, params: Bundle?) {}
+  }
+
+  private fun startSilenceWatchdog() {
+    stopSilenceWatchdog()
+    val watchdog = object : Runnable {
+      override fun run() {
+        if (!voiceActive || voiceStopping) {
+          return
+        }
+        val idle = System.currentTimeMillis() - lastSoundAt
+        if (idle >= SILENCE_LIMIT_MS) {
+          finishVoiceSession(
+            if (accumulatedSpeech.isEmpty() && lastPartialText.isEmpty()) {
+              "No speech detected. Move closer to the microphone and try again."
+            } else {
+              null
+            }
+          )
+        } else {
+          mainHandler.postDelayed(this, 700L)
+        }
+      }
+    }
+    silenceWatchdog = watchdog
+    mainHandler.postDelayed(watchdog, 700L)
+  }
+
+  private fun stopSilenceWatchdog() {
+    silenceWatchdog?.let { mainHandler.removeCallbacks(it) }
+    silenceWatchdog = null
+  }
+
+  private fun handleNoSpeech() {
+    if (!voiceActive || voiceStopping) {
+      return
+    }
+    if (System.currentTimeMillis() - lastSoundAt >= SILENCE_LIMIT_MS) {
+      finishVoiceSession(
+        if (accumulatedSpeech.isEmpty() && lastPartialText.isEmpty()) {
+          "No speech detected. Move closer to the microphone and try again."
+        } else {
+          null
+        }
+      )
+      return
+    }
+    restartListening()
+  }
+
+  private fun restartListening() {
+    if (!voiceActive || voiceStopping) {
+      return
+    }
+    val intent = voiceIntent ?: return
+    mainHandler.postDelayed({
+      if (!voiceActive || voiceStopping) {
+        return@postDelayed
+      }
+      val sr = speechRecognizer ?: return@postDelayed
+      try {
+        sr.cancel()
+      } catch (_: Exception) {
+      }
+      mainHandler.postDelayed({
+        if (!voiceActive || voiceStopping) {
+          return@postDelayed
+        }
+        try {
+          sr.startListening(intent)
+        } catch (_: Exception) {
+          finishVoiceSession("Voice capture failed to restart. Tap the mic to try again.")
+        }
+      }, 150L)
+    }, RESTART_DELAY_MS)
+  }
+
+  private fun dispatchDone() {
+    voiceActive = false
+    voiceStopping = false
+    stopSilenceWatchdog()
+    dispatchVoiceEvent("", true, null, true)
+  }
+
+  private fun finishVoiceSession(errorMsg: String?) {
+    if (!voiceActive && !voiceStopping) {
+      return
+    }
+    voiceActive = false
+    voiceStopping = false
+    stopSilenceWatchdog()
+    try {
+      speechRecognizer?.stopListening()
+    } catch (_: Exception) {
+    }
+    val pending = lastPartialText.trim()
+    if (pending.isNotEmpty() && !accumulatedSpeech.toString().contains(pending)) {
+      dispatchVoiceEvent(pending, true, null)
+    }
+    lastPartialText = ""
+    if (accumulatedSpeech.isEmpty() && pending.isEmpty() && errorMsg != null) {
+      dispatchVoiceEvent("", true, errorMsg)
+    }
+    dispatchVoiceEvent("", true, null, true)
   }
 
   private fun startNativeSpeechInternal(langTag: String) {
@@ -164,70 +375,88 @@ class MainActivity : TauriActivity() {
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
       }
+      voiceIntent = recIntent
 
       if (!SpeechRecognizer.isRecognitionAvailable(this)) {
         try {
           startActivityForResult(recIntent, REQ_SPEECH_INTENT)
         } catch (e: Exception) {
-          dispatchVoiceEvent("", true, "Android speech recognition service is unavailable on this device.")
+          dispatchVoiceEvent("", true, "Android speech recognition service is unavailable on this device.", true)
         }
         return@runOnUiThread
       }
 
+      val hadSession = voiceActive || speechRecognizer != null
+      voiceActive = false
+      voiceStopping = false
+      stopSilenceWatchdog()
+      try {
+        speechRecognizer?.cancel()
+      } catch (_: Exception) {
+      }
       try {
         speechRecognizer?.destroy()
-        val sr = SpeechRecognizer.createSpeechRecognizer(this)
-        sr.setRecognitionListener(object : RecognitionListener {
-          override fun onReadyForSpeech(params: Bundle?) {}
-          override fun onBeginningOfSpeech() {}
-          override fun onRmsChanged(rmsdB: Float) {}
-          override fun onBufferReceived(buffer: ByteArray?) {}
-          override fun onEndOfSpeech() {}
-          override fun onError(error: Int) {
-            val msg = when (error) {
-              SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
-              SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-              SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during speech recognition."
-              SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please speak clearly."
-              SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap Voice Input to try again."
-              else -> "Speech recognition stopped (code $error)."
-            }
-            dispatchVoiceEvent("", true, msg)
-          }
-
-          override fun onResults(results: Bundle?) {
-            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val spoken = matches?.firstOrNull()?.trim() ?: ""
-            dispatchVoiceEvent(spoken, true, null)
-          }
-
-          override fun onPartialResults(partialResults: Bundle?) {
-            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val partial = matches?.firstOrNull()?.trim() ?: ""
-            if (partial.isNotEmpty()) {
-              dispatchVoiceEvent(partial, false, null)
-            }
-          }
-
-          override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        speechRecognizer = sr
-        sr.startListening(recIntent)
-      } catch (e: Exception) {
-        try {
-          startActivityForResult(recIntent, REQ_SPEECH_INTENT)
-        } catch (inner: Exception) {
-          dispatchVoiceEvent("", true, "Failed starting voice recognizer: ${inner.message}")
-        }
+      } catch (_: Exception) {
       }
+      speechRecognizer = null
+      accumulatedSpeech.setLength(0)
+      lastPartialText = ""
+
+      mainHandler.postDelayed({
+        if (isFinishing || isDestroyed) {
+          return@postDelayed
+        }
+        try {
+          val sr = SpeechRecognizer.createSpeechRecognizer(this)
+          sr.setRecognitionListener(recognitionListener)
+          speechRecognizer = sr
+          voiceActive = true
+          lastSoundAt = System.currentTimeMillis()
+          startSilenceWatchdog()
+          sr.startListening(recIntent)
+        } catch (e: Exception) {
+          voiceActive = false
+          try {
+            startActivityForResult(recIntent, REQ_SPEECH_INTENT)
+          } catch (inner: Exception) {
+            dispatchVoiceEvent("", true, "Failed starting voice recognizer: ${inner.message}", true)
+          }
+        }
+      }, if (hadSession) 400L else 0L)
     }
   }
 
   private fun stopNativeSpeechInternal() {
     runOnUiThread {
+      if (!voiceActive && !voiceStopping) {
+        return@runOnUiThread
+      }
+      voiceStopping = true
+      voiceActive = false
+      stopSilenceWatchdog()
       try {
         speechRecognizer?.stopListening()
       } catch (_: Exception) {
+      }
+      mainHandler.postDelayed({
+        if (voiceStopping) {
+          dispatchDone()
+        }
+      }, STOP_GRACE_MS)
+    }
+  }
+
+  /**
+   * JavaScript interface opening URLs in the device's external browser (OAuth flows must not run in the app WebView).
+   */
+  inner class BrowserBridge {
+    @JavascriptInterface
+    fun openUrl(url: String) {
+      runOnUiThread {
+        try {
+          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+        }
       }
     }
   }
@@ -243,7 +472,8 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun startListening(langTag: String) {
-      startNativeSpeechInternal(langTag.ifBlank { "en-IN" })
+      currentVoiceLang = langTag.ifBlank { "en-IN" }
+      startNativeSpeechInternal(currentVoiceLang)
     }
 
     @JavascriptInterface

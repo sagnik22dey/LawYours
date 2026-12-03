@@ -44,6 +44,41 @@ pub fn save_ai_config(conn: &Connection, input: SaveAiConfigInput) -> Result<AiE
     Ok(load_ai_config(conn))
 }
 
+static GUEST_TOKEN_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Records the app data directory used to persist the guest trial token.
+pub fn init_guest_token_store(dir: std::path::PathBuf) {
+    let _ = GUEST_TOKEN_DIR.set(dir);
+}
+
+/// Reads the stored guest trial token, if the user chose to continue without Google.
+pub fn guest_trial_token() -> Option<String> {
+    let path = guest_trial_token_path()?;
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn guest_trial_token_path() -> Option<std::path::PathBuf> {
+    let dir = GUEST_TOKEN_DIR.get()?.clone();
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("guest_trial.txt"))
+}
+
+/// Persists the guest trial token so managed AI calls are attributed to this device's trial.
+pub fn store_guest_trial_token(token: &str) -> Result<(), String> {
+    let path = guest_trial_token_path().ok_or_else(|| "app data directory unavailable".to_string())?;
+    std::fs::write(path, token.trim()).map_err(|e| e.to_string())
+}
+
+/// Removes the stored guest trial token when the user signs in with Google instead.
+pub fn clear_guest_trial_token() {
+    if let Some(path) = guest_trial_token_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Captures the Google token bundle and OAuth config synchronously when Managed Cloud mode is active.
 pub fn active_managed_auth(conn: &Connection) -> Option<(GoogleTokenBundle, GoogleOAuthConfig)> {
     let cfg = load_ai_config(conn);
@@ -67,15 +102,16 @@ pub async fn call_managed_ai_with_auth(
     call_managed_ai(&access_token, action_type, system_prompt, user_prompt).await
 }
 
-/// Sends a completion request using a valid Google OAuth access token.
+/// Sends a completion request using a valid Google OAuth access token, or a guest trial token.
 pub async fn call_managed_ai(
     google_access_token: &str,
     action_type: &str,
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<(String, String), String> {
-    if google_access_token.trim().is_empty() {
-        return Err("Sign in with Google first to use LawYours Managed Cloud AI.".into());
+    let guest_token = guest_trial_token().unwrap_or_default();
+    if google_access_token.trim().is_empty() && guest_token.trim().is_empty() {
+        return Err("Sign in with Google or continue as a guest to use LawYours Managed Cloud AI.".into());
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(75))
@@ -83,14 +119,16 @@ pub async fn call_managed_ai(
         .map_err(|e| e.to_string())?;
 
     let endpoint = format!("{}/api/client/ai/complete", saas_base_url());
-    let resp = client
-        .post(&endpoint)
-        .bearer_auth(google_access_token.trim())
-        .json(&serde_json::json!({
-            "action_type": action_type,
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt
-        }))
+    let mut request = client.post(&endpoint).json(&serde_json::json!({
+        "action_type": action_type,
+        "system_prompt": system_prompt,
+        "user_prompt": user_prompt,
+        "guest_token": guest_token
+    }));
+    if !google_access_token.trim().is_empty() {
+        request = request.bearer_auth(google_access_token.trim());
+    }
+    let resp = request
         .send()
         .await
         .map_err(|e| format!("LawYours Cloud service unreachable: {e}"))?;
@@ -136,6 +174,101 @@ pub async fn translate_to_english(
         "SOURCE LANGUAGE: {source_language_label}\nSPOKEN INPUT:\n{text}"
     );
     call_managed_ai(google_access_token, "translate", system_prompt, &user_prompt).await
+}
+
+/// Starts or resumes a guest trial keyed to this device and persists the issued token.
+pub async fn start_guest_trial(device_id: &str) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let endpoint = format!("{}/api/client/trial/guest", saas_base_url());
+    let resp = client
+        .post(&endpoint)
+        .json(&serde_json::json!({ "device_id": device_id }))
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach LawYours service: {e}"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(v["error"].as_str().unwrap_or("Guest trial start failed").to_string());
+    }
+    if let Some(tok) = v["guest_token"].as_str() {
+        store_guest_trial_token(tok)?;
+    }
+    Ok(v)
+}
+
+/// Reports that a draft was created so trial draft caps stay server-authoritative.
+pub async fn report_trial_draft_created(google_access_token: Option<&str>) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let endpoint = format!("{}/api/client/trial/draft-created", saas_base_url());
+    let mut request = client.post(&endpoint).json(&serde_json::json!({
+        "guest_token": guest_trial_token().unwrap_or_default()
+    }));
+    if let Some(tok) = google_access_token.filter(|t| !t.trim().is_empty()) {
+        request = request.bearer_auth(tok.trim());
+    }
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach LawYours service: {e}"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(v["error"].as_str().unwrap_or("Trial draft accounting failed").to_string());
+    }
+    Ok(v)
+}
+
+/// Reports that a brief was successfully synthesized for trial accounting.
+pub async fn report_trial_brief_built(google_access_token: Option<&str>) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let endpoint = format!("{}/api/client/trial/brief-built", saas_base_url());
+    let mut request = client.post(&endpoint).json(&serde_json::json!({
+        "guest_token": guest_trial_token().unwrap_or_default()
+    }));
+    if let Some(tok) = google_access_token.filter(|t| !t.trim().is_empty()) {
+        request = request.bearer_auth(tok.trim());
+    }
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach LawYours service: {e}"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(v["error"].as_str().unwrap_or("Trial brief accounting failed").to_string());
+    }
+    Ok(v)
+}
+
+/// Fetches the current guest trial usage counters, if a guest session is active.
+pub async fn fetch_guest_trial() -> Result<serde_json::Value, String> {
+    let token = guest_trial_token().ok_or_else(|| "No guest trial session on this device.".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let endpoint = format!("{}/api/client/trial?guest_token={}", saas_base_url(), token);
+    let resp = client
+        .get(&endpoint)
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach LawYours service: {e}"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(v["error"].as_str().unwrap_or("Guest trial lookup failed").to_string());
+    }
+    Ok(v)
 }
 
 /// Fetches the signed-in Google user's firm group, tier, and monthly quota usage.

@@ -105,13 +105,40 @@ export function openSaasDb(dbPath = resolveDefaultDbPath()) {
 
     CREATE TABLE IF NOT EXISTS usage_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE,
+      firm_id INTEGER REFERENCES firms(id) ON DELETE SET NULL,
       member_id INTEGER REFERENCES firm_members(id) ON DELETE SET NULL,
       email TEXT NOT NULL,
       action_type TEXT NOT NULL,
       model_used TEXT NOT NULL,
       tokens_est INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS trial_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      identity_type TEXT NOT NULL,
+      identity_key TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL DEFAULT '',
+      display_name TEXT NOT NULL DEFAULT '',
+      guest_token TEXT UNIQUE,
+      started_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL DEFAULT (datetime('now', '+7 days')),
+      queries_used INTEGER NOT NULL DEFAULT 0,
+      briefs_used INTEGER NOT NULL DEFAULT 0,
+      drafts_used INTEGER NOT NULL DEFAULT 0,
+      briefs_synthesized INTEGER NOT NULL DEFAULT 0,
+      drafts_created INTEGER NOT NULL DEFAULT 0,
+      converted_firm_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_trial_email ON trial_accounts(email);
+    CREATE INDEX IF NOT EXISTS idx_trial_token ON trial_accounts(guest_token);
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL DEFAULT (datetime('now', '+12 hours'))
     );
   `);
 

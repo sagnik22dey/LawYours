@@ -7,6 +7,7 @@ import { ConsentGateModal } from "./components/ConsentGateModal";
 import { DraftingStudioView } from "./components/DraftingStudioView";
 import { EnginePrivacyView } from "./components/EnginePrivacyView";
 import { HearingsCalendarView } from "./components/HearingsCalendarView";
+import { LoginGateModal } from "./components/LoginGateModal";
 import { NewCaseModal } from "./components/NewCaseModal";
 import { PrivacyDataView } from "./components/PrivacyDataView";
 import { Sidebar } from "./components/Sidebar";
@@ -21,51 +22,47 @@ import {
   ChunkRecord,
   ConsentPurposeRecord,
   DocumentRecord,
-  DownloadProgressPayload,
   GoogleAuthStatus,
   LedgerEntry,
   Phase,
-  SaveAiConfigInput,
   SyncSettingsStatus,
-  TierStatus,
   acceptAppConsent,
   completeMobileGoogleAuth,
   createCase,
   deleteCase,
   deleteCaseDraft,
   deleteDocument,
-  deleteModel,
   dismissDocumentWarning,
-  downloadModel,
   generateCaseBrief,
   getAiConfig,
   getAppConsent,
+  getGuestTrialToken,
   getCaseBrief,
   getCaseLedger,
   getDocumentChunks,
   getGoogleAuthStatus,
   getSyncSettings,
-  getTierStatus,
+  getSubscriptionStatus,
   isTauriRuntime,
+  clearGuestTrial,
+  reportTrialBriefBuilt,
+  signInGoogleDesktop,
+  startGuestTrial,
   listCaseDrafts,
   listCaseEvents,
   listCases,
   listConsentPurposes,
   listDeletedCases,
   listDocuments,
-  loadModel,
   moveDocumentFolder,
   moveDocumentToCase,
-  onDownloadProgress,
   pickAndIngestFiles,
+  purgeCasePermanently,
   purgeDeletedCases,
   renameCase,
   restoreCase,
-  saveAiConfig,
-  selectModel,
   syncGoogleCalendar,
   syncNow,
-  unloadModel,
 } from "./lib/tauri";
 
 const PHASE_TITLES: Record<Phase, string> = {
@@ -87,9 +84,11 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [appConsent, setAppConsent] = useState<AppConsentStatus>({ accepted: true, accepted_at: null });
   const [consentChecked, setConsentChecked] = useState(false);
+  const [guestToken, setGuestToken] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [aiConfig, setAiConfig] = useState<AiEngineConfig | null>(null);
-  const [tierStatus, setTierStatus] = useState<TierStatus | null>(null);
-  const [downloadProgress, setDownloadProgress] = useState<DownloadProgressPayload | null>(null);
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [activeCaseId, setActiveCaseId] = useState<number | null>(null);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
@@ -104,6 +103,7 @@ export function App() {
   const [consents, setConsents] = useState<ConsentPurposeRecord[]>([]);
   const [syncSettings, setSyncSettings] = useState<SyncSettingsStatus | null>(null);
   const [busySync, setBusySync] = useState(false);
+  const [planTier, setPlanTier] = useState<string | null>(null);
 
   const [newCaseOpen, setNewCaseOpen] = useState(false);
   const [chunksDoc, setChunksDoc] = useState<DocumentRecord | null>(null);
@@ -112,8 +112,6 @@ export function App() {
 
   const [busyIngest, setBusyIngest] = useState(false);
   const [busyBrief, setBusyBrief] = useState(false);
-  const [busyDownload, setBusyDownload] = useState(false);
-  const [busyLoad, setBusyLoad] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [deletedCases, setDeletedCases] = useState<CaseRecord[]>([]);
 
@@ -131,8 +129,7 @@ export function App() {
 
   const refreshTier = useCallback(async () => {
     try {
-      const [status, ai] = await Promise.all([getTierStatus(), getAiConfig()]);
-      setTierStatus(status);
+      const ai = await getAiConfig();
       setAiConfig(ai);
     } catch (err) {
       notify(`Engine check failed: ${String(err)}`);
@@ -175,6 +172,13 @@ export function App() {
       setGoogleAuth(auth);
       setConsents(purposeList);
       setSyncSettings(settings);
+      if (auth?.connected) {
+        const overview = await getSubscriptionStatus().catch(() => null);
+        const sub = overview?.subscription;
+        setPlanTier(sub?.registered && sub.status === "active" ? sub.plan_name ?? null : null);
+      } else {
+        setPlanTier(null);
+      }
     } catch {
       return;
     }
@@ -213,10 +217,6 @@ export function App() {
     refreshCases();
     refreshSyncState();
     refreshEvents();
-    let unlisten: (() => void) | null = null;
-    onDownloadProgress((p) => setDownloadProgress(p)).then((fn) => {
-      unlisten = fn;
-    });
     const onOAuthCallback = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
       if (!detail) {
@@ -232,9 +232,6 @@ export function App() {
     window.addEventListener("lawyours-oauth-callback", onOAuthCallback);
     return () => {
       window.removeEventListener("lawyours-oauth-callback", onOAuthCallback);
-      if (unlisten) {
-        unlisten();
-      }
     };
   }, [refreshConsent, refreshTier, refreshCases, refreshSyncState, refreshEvents, notify]);
 
@@ -242,29 +239,68 @@ export function App() {
     refreshCaseData(activeCaseId);
   }, [activeCaseId, refreshCaseData]);
 
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      setAuthChecked(true);
+      return;
+    }
+    getGuestTrialToken()
+      .then(async (token) => {
+        setGuestToken(token);
+        if (!token) {
+          const auth = await getGoogleAuthStatus().catch(() => null);
+          if (auth?.connected) {
+            setGoogleAuth(auth);
+          }
+        }
+      })
+      .catch(() => setGuestToken(null))
+      .finally(() => setAuthChecked(true));
+  }, []);
+
   const activeCase = useMemo(
     () => cases.find((c) => c.id === activeCaseId) ?? null,
     [cases, activeCaseId],
   );
 
+  async function handleLoginWithGoogle() {
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const status = await signInGoogleDesktop();
+      if (status?.connected) {
+        await clearGuestTrial();
+        setGuestToken(null);
+        await refreshSyncState();
+      } else {
+        setLoginError("Google sign-in did not complete. Please retry.");
+      }
+    } catch (err) {
+      setLoginError(String(err));
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleLoginAsGuest() {
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const res = await startGuestTrial();
+      setGuestToken(res.guest_token);
+      await refreshSyncState();
+      notify("7-day guest trial started. Apply for a plan any time in Plan & AI Access.");
+    } catch (err) {
+      setLoginError(String(err));
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
   async function handleAcceptAppConsent() {
     const status = await acceptAppConsent();
     setAppConsent(status);
     notify("Privacy consent recorded under DPDP Act 2023.");
-  }
-
-  async function handleSaveAiConfig(input: SaveAiConfigInput) {
-    try {
-      const saved = await saveAiConfig(input);
-      setAiConfig(saved);
-      notify(
-        saved.mode === "cloud"
-          ? "Switched to LawYours Managed Cloud AI (Zero Data Retention)."
-          : "Switched to Offline On-Device Local Model mode.",
-      );
-    } catch (err) {
-      notify(`Failed saving AI settings: ${String(err)}`);
-    }
   }
 
   async function handleCreateCase(name: string, notes: string) {
@@ -292,30 +328,23 @@ export function App() {
     notify("Matter restored from Recycle Bin.");
   }
 
+  async function handlePurgeCasePermanently(caseId: number) {
+    try {
+      await purgeCasePermanently(caseId);
+      await refreshCases();
+      if (activeCaseId === caseId) {
+        setActiveCaseId(null);
+      }
+      notify("Matter permanently deleted from device.");
+    } catch (err) {
+      notify(`Permanent delete failed: ${String(err)}`);
+    }
+  }
+
   async function handlePurgeBin() {
     const n = await purgeDeletedCases();
     await refreshCases();
     notify(n > 0 ? `Permanently removed ${n} expired matter(s).` : "No expired matters to purge.");
-  }
-
-  async function handleSelectModel(modelId: string) {
-    try {
-      await selectModel(modelId);
-      await refreshTier();
-      notify("Model selected. Download it if not already present.");
-    } catch (err) {
-      notify(String(err));
-    }
-  }
-
-  async function handleDeleteModel(modelId: string) {
-    try {
-      await deleteModel(modelId);
-      await refreshTier();
-      notify("Model files deleted — storage reclaimed.");
-    } catch (err) {
-      notify(String(err));
-    }
   }
 
   async function handleIngestFiles() {
@@ -404,44 +433,12 @@ export function App() {
       setBriefResult(res);
       setBrief({ case_id: res.case_id, brief: res.brief, updated_at: res.updated_at });
       notify(`Generated brief from ${res.chunk_count} indexed section(s).`);
+      void reportTrialBriefBuilt();
     } catch (err) {
       notify(`Brief generation failed: ${String(err)}`);
     } finally {
       setBusyBrief(false);
     }
-  }
-
-  async function handleDownloadModel() {
-    setBusyDownload(true);
-    try {
-      await downloadModel();
-      await refreshTier();
-      notify("Model and embedder downloaded & SHA-256 verified.");
-    } catch (err) {
-      notify(`Download failed: ${String(err)}`);
-    } finally {
-      setBusyDownload(false);
-      setDownloadProgress(null);
-    }
-  }
-
-  async function handleLoadModel() {
-    setBusyLoad(true);
-    try {
-      await loadModel();
-      await refreshTier();
-      notify("Local model loaded into memory.");
-    } catch (err) {
-      notify(`Load failed: ${String(err)}`);
-    } finally {
-      setBusyLoad(false);
-    }
-  }
-
-  async function handleUnloadModel() {
-    await unloadModel();
-    await refreshTier();
-    notify("Model unloaded from memory.");
   }
 
   async function handleOpenDraft(draft: CaseDraftRecord) {
@@ -484,6 +481,11 @@ export function App() {
   }
 
   const showConsentGate = consentChecked && !appConsent.accepted;
+  const needsSignIn =
+    authChecked &&
+    isTauriRuntime() &&
+    !googleAuth?.connected &&
+    !guestToken;
 
   return (
     <div className="app-shell">
@@ -494,14 +496,14 @@ export function App() {
         activeCaseId={activeCaseId}
         onSelectCase={setActiveCaseId}
         onOpenNewCase={() => setNewCaseOpen(true)}
-        tierStatus={tierStatus}
-        aiConfig={aiConfig}
         googleAuth={googleAuth}
         onRenameCase={handleRenameCase}
         onDeleteCase={handleDeleteCase}
         deletedCases={deletedCases}
         onRestoreCase={handleRestoreCase}
+        onPurgeCasePermanently={handlePurgeCasePermanently}
         onPurgeBin={handlePurgeBin}
+        planTier={planTier}
         mobileOpen={drawerOpen}
         onCloseMobile={() => setDrawerOpen(false)}
       />
@@ -543,17 +545,11 @@ export function App() {
                 <span>{busySync ? "Syncing..." : googleAuth?.connected ? "Sync Now" : "Setup Sync"}</span>
               </button>
             )}
-            {aiConfig?.mode === "cloud" ? (
+            {isTauriRuntime() && (
               <span className="badge badge-gold topbar-status-pill">
                 <span className="status-dot-gold" />
                 <span className="topbar-status-full">LawYours Cloud · ZDR</span>
                 <span className="topbar-status-short">ZDR</span>
-              </span>
-            ) : (
-              <span className="badge badge-emerald topbar-status-pill">
-                <span className="status-dot-emerald" />
-                <span className="topbar-status-full">Local SQLite</span>
-                <span className="topbar-status-short">Local</span>
               </span>
             )}
           </div>
@@ -625,18 +621,7 @@ export function App() {
 
           {phase === "engine" && (
             <EnginePrivacyView
-              tierStatus={tierStatus}
-              aiConfig={aiConfig}
               googleAuth={googleAuth}
-              progress={downloadProgress}
-              busyDownload={busyDownload}
-              busyLoad={busyLoad}
-              onDownload={handleDownloadModel}
-              onLoad={handleLoadModel}
-              onUnload={handleUnloadModel}
-              onSelectModel={handleSelectModel}
-              onDeleteModel={handleDeleteModel}
-              onSaveAiConfig={handleSaveAiConfig}
               onRefreshSyncState={refreshSyncState}
               onNotify={notify}
             />
@@ -668,6 +653,14 @@ export function App() {
       </div>
 
       <ConsentGateModal open={showConsentGate} onAccept={handleAcceptAppConsent} />
+
+      <LoginGateModal
+        open={showConsentGate === false && needsSignIn}
+        busy={loginBusy}
+        error={loginError}
+        onContinueWithGoogle={handleLoginWithGoogle}
+        onContinueAsGuest={handleLoginAsGuest}
+      />
 
       <NewCaseModal
         open={newCaseOpen}

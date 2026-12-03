@@ -555,7 +555,7 @@ fn bundle_visible_files(bundle: &SyncedCaseBundle) -> Vec<(String, String, Strin
     let mut files = Vec::new();
 
     let summary_md = build_summary_markdown(bundle);
-    if !summary_md.trim().is_empty() && (bundle.brief.is_some() || !bundle.ledger_summary.is_empty()) {
+    if bundle.brief.is_some() && !summary_md.trim().is_empty() {
         let updated = bundle
             .brief
             .as_ref()

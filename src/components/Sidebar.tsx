@@ -1,7 +1,7 @@
-import { BookOpen, Calendar, Cpu, FileEdit, FolderPlus, Pencil, Scale, ShieldCheck, Trash2, Undo2, X } from "lucide-react";
+import { BookOpen, Calendar, Cpu, Crown, FileEdit, FolderPlus, Pencil, Scale, ShieldCheck, Trash2, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import logoUrl from "../assets/lawyours-logo.png";
-import { AiEngineConfig, CaseRecord, GoogleAuthStatus, Phase, TierStatus } from "../lib/tauri";
+import { CaseRecord, GoogleAuthStatus, Phase } from "../lib/tauri";
 
 interface SidebarProps {
   phase: Phase;
@@ -10,13 +10,13 @@ interface SidebarProps {
   activeCaseId: number | null;
   onSelectCase: (caseId: number) => void;
   onOpenNewCase: () => void;
-  tierStatus: TierStatus | null;
-  aiConfig: AiEngineConfig | null;
   googleAuth: GoogleAuthStatus | null;
+  planTier?: string | null;
   onRenameCase: (caseId: number, name: string) => Promise<void>;
   onDeleteCase: (caseId: number) => Promise<void>;
   deletedCases: CaseRecord[];
   onRestoreCase: (caseId: number) => Promise<void>;
+  onPurgeCasePermanently: (caseId: number) => Promise<void>;
   onPurgeBin: () => Promise<void>;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -26,7 +26,7 @@ const NAV_ITEMS: { id: Phase; label: string; icon: typeof BookOpen }[] = [
   { id: "library", label: "Case Files & Ingestion", icon: BookOpen },
   { id: "calendar", label: "Hearings & Calendar", icon: Calendar },
   { id: "draft", label: "Drafting Studio", icon: FileEdit },
-  { id: "research", label: "Argument Prep & RAG", icon: Scale },
+  { id: "research", label: "Argument Prep", icon: Scale },
   { id: "engine", label: "Plan & AI Access", icon: Cpu },
   { id: "privacy", label: "Privacy & Sync (DPDP)", icon: ShieldCheck },
 ];
@@ -41,23 +41,25 @@ export function Sidebar({
   activeCaseId,
   onSelectCase,
   onOpenNewCase,
-  tierStatus,
-  aiConfig,
   googleAuth,
   onRenameCase,
   onDeleteCase,
   deletedCases,
   onRestoreCase,
+  onPurgeCasePermanently,
   onPurgeBin,
+  planTier = null,
   mobileOpen = false,
   onCloseMobile,
 }: SidebarProps) {
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [showBin, setShowBin] = useState(false);
+  const [confirmPurgeId, setConfirmPurgeId] = useState<number | null>(null);
   const activeCase = cases.find((c) => c.id === activeCaseId) ?? null;
 
-  const isManagedCloud = aiConfig?.mode === "cloud";
+  const premiumLabel = planTier ? planTier.toUpperCase() : null;
+  const subPlanName = planTier ? `${planTier} Cloud · ZDR` : "Managed Cloud · ZDR";
 
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
@@ -90,7 +92,15 @@ export function Sidebar({
               <div style={{ display: "flex", alignItems: "center", gap: "11px" }}>
                 <img src={logoUrl} alt="LawYours emblem" className="brand-logo" />
                 <div>
-                  <h1 className="brand-title">LawYours</h1>
+                  <h1 className="brand-title">
+                    <span>LawYours</span>
+                    {premiumLabel && (
+                      <span className="premium-badge" title={`${premiumLabel} chambers plan active`}>
+                        <Crown size={10} />
+                        <span>{premiumLabel}</span>
+                      </span>
+                    )}
+                  </h1>
                   <div className="brand-subtitle">Chambers Assistant</div>
                 </div>
               </div>
@@ -107,9 +117,7 @@ export function Sidebar({
             </div>
             <div className="ondevice-pill">
               <span className="pulse-dot" />
-              <span>
-                {isManagedCloud ? "LawYours Cloud · ZDR Active" : "100% On-Device · Local LLM"}
-              </span>
+              <span>{googleAuth?.connected ? "LawYours Cloud · ZDR Active" : "LawYours Cloud · Sign In"}</span>
             </div>
           </div>
 
@@ -206,16 +214,50 @@ export function Sidebar({
                 {showBin && (
                   <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
                     {deletedCases.map((c) => (
-                      <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "11px", color: "rgba(243,240,234,0.85)" }}>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => onRestoreCase(c.id)}
-                          title="Restore matter"
-                          style={{ background: "transparent", border: "none", color: "#e9c259", cursor: "pointer", display: "inline-flex", padding: 0, flexShrink: 0 }}
-                        >
-                          <Undo2 size={13} />
-                        </button>
+                      <div key={c.id} style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", color: "rgba(243,240,234,0.85)" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                          <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              onClick={() => onRestoreCase(c.id)}
+                              title="Restore matter"
+                              style={{ background: "transparent", border: "none", color: "#e9c259", cursor: "pointer", display: "inline-flex", padding: 0 }}
+                            >
+                              <Undo2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmPurgeId(confirmPurgeId === c.id ? null : c.id)}
+                              title="Delete permanently"
+                              style={{ background: "transparent", border: "none", color: "#e07a6a", cursor: "pointer", display: "inline-flex", padding: 0 }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                        {confirmPurgeId === c.id && (
+                          <div className="bin-confirm-row">
+                            <span>Delete forever?</span>
+                            <button
+                              type="button"
+                              className="bin-confirm-yes"
+                              onClick={() => {
+                                setConfirmPurgeId(null);
+                                void onPurgeCasePermanently(c.id);
+                              }}
+                            >
+                              Yes, delete
+                            </button>
+                            <button
+                              type="button"
+                              className="bin-confirm-no"
+                              onClick={() => setConfirmPurgeId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                     <button
@@ -257,51 +299,24 @@ export function Sidebar({
           <div className="engine-mini-card">
             <div className="engine-mini-row">
               <span className="engine-tier-tag">
-                {isManagedCloud
-                  ? "Managed Cloud ZDR"
-                  : tierStatus
-                    ? `${tierStatus.config.tier} Tier`
-                    : "Detecting..."}
+                {subPlanName ?? "LawYours Cloud"}
               </span>
               <span
-                className={
-                  isManagedCloud
-                    ? googleAuth?.connected
-                      ? "engine-status-ready"
-                      : "engine-status-idle"
-                    : tierStatus?.loaded
-                      ? "engine-status-ready"
-                      : "engine-status-idle"
-                }
+                className={googleAuth?.connected ? "engine-status-ready" : "engine-status-idle"}
               >
-                {isManagedCloud
-                  ? googleAuth?.connected
-                    ? "Signed In"
-                    : "Sign In Needed"
-                  : tierStatus?.loaded
-                    ? "Model Loaded"
-                    : tierStatus?.model_exists
-                      ? "Ready to Load"
-                      : "Weights Pending"}
+                {googleAuth?.connected ? "Signed In" : "Sign In Needed"}
               </span>
             </div>
             <div style={{ fontSize: "11.5px", color: "rgba(243,240,234,0.82)", wordBreak: "break-all" }}>
-              {isManagedCloud
-                ? googleAuth?.connected
-                  ? googleAuth.email || "Google Chambers Account"
-                  : "Sign in via Plan & AI Access"
-                : tierStatus?.config.model_name ?? "Checking local hardware..."}
+              {googleAuth?.connected
+                ? googleAuth.email || "Google Chambers Account"
+                : "Sign in via Plan & AI Access"}
             </div>
-            {!isManagedCloud && tierStatus && (
-              <div style={{ fontSize: "10.5px", color: "rgba(243,240,234,0.58)" }}>
-                RAM {tierStatus.ram_gb.toFixed(1)} GB · Ctx {tierStatus.config.context_size}
-              </div>
-            )}
           </div>
 
           <div className="vault-note">
             <ShieldCheck size={14} color="#c9a24d" />
-            <span>{isManagedCloud ? "ZDR Routing · DPDP Safe" : "Local Vault · Zero Telemetry"}</span>
+            <span>ZDR Routing · DPDP Safe</span>
           </div>
         </div>
       </aside>

@@ -10,6 +10,17 @@ const DIST_DIR = join(__dirname, "..", "dist");
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 
+const TRIAL_LIMITS = {
+  days: 7,
+  queries: 50,
+  briefs: 10,
+  drafts: 5,
+  briefsSynthesized: 10,
+  draftsCreated: 5,
+};
+
+const TRIAL_MODEL = process.env.LAWYOURS_TRIAL_MODEL || "meta-llama/llama-3.2-3b-instruct:free";
+
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -161,6 +172,71 @@ function buildClientStatusPayload(db, acc) {
   };
 }
 
+function trialLimitPayload(trial) {
+  return {
+    registered: true,
+    trial: true,
+    plan_id: "trial",
+    plan_name: "Trial",
+    member_name: trial.display_name || trial.email || "Guest Advocate",
+    email: trial.email || "",
+    status: "active",
+    period_start: trial.started_at,
+    period_end: trial.expires_at,
+    queries_used: trial.queries_used,
+    queries_limit: TRIAL_LIMITS.queries,
+    briefs_used: trial.briefs_used,
+    briefs_limit: TRIAL_LIMITS.briefs,
+    drafts_used: trial.drafts_used,
+    drafts_limit: TRIAL_LIMITS.drafts,
+    briefs_synthesized: trial.briefs_synthesized,
+    briefs_synthesized_limit: TRIAL_LIMITS.briefsSynthesized,
+    drafts_created: trial.drafts_created,
+    drafts_created_limit: TRIAL_LIMITS.draftsCreated,
+    trial_expired: new Date(`${trial.expires_at}Z`).getTime() < Date.now(),
+    pending_upgrade: null,
+  };
+}
+
+function resolveTrialAccount(db, guestToken) {
+  const token = String(guestToken || "").trim();
+  if (!token) {
+    return null;
+  }
+  return db.prepare("SELECT * FROM trial_accounts WHERE guest_token = ?").get(token) || null;
+}
+
+function getOrCreateTrialAccount(db, identityType, identityKey, email, displayName) {
+  const existing = db
+    .prepare("SELECT * FROM trial_accounts WHERE identity_key = ?")
+    .get(identityKey);
+  if (existing) {
+    return existing;
+  }
+  const guestToken = identityType === "guest" ? randomBytes(24).toString("hex") : null;
+  db.prepare(
+    `INSERT INTO trial_accounts(identity_type, identity_key, email, display_name, guest_token)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(identityType, identityKey, email || "", displayName || "", guestToken);
+  return db.prepare("SELECT * FROM trial_accounts WHERE identity_key = ?").get(identityKey);
+}
+
+function trialQuotaError(trial, actionType) {
+  if (new Date(`${trial.expires_at}Z`).getTime() < Date.now()) {
+    return "Your 7-day LawYours trial has ended. Apply for a plan in Plan & AI Access to continue.";
+  }
+  if (trial.queries_used >= TRIAL_LIMITS.queries) {
+    return `Trial AI query limit reached (${trial.queries_used}/${TRIAL_LIMITS.queries}). Apply for a plan to continue.`;
+  }
+  if (actionType === "brief" && trial.briefs_used >= TRIAL_LIMITS.briefs) {
+    return `Trial brief synthesis limit reached (${trial.briefs_used}/${TRIAL_LIMITS.briefs}). Apply for a plan to continue.`;
+  }
+  if (actionType === "draft_assist" && trial.drafts_used >= TRIAL_LIMITS.drafts) {
+    return `Trial draft revision limit reached (${trial.drafts_used}/${TRIAL_LIMITS.drafts}). Apply for a plan to continue.`;
+  }
+  return null;
+}
+
 /**
  * Verifies a Google OAuth access token directly with Google userinfo API.
  */
@@ -237,15 +313,24 @@ async function callOpenRouterManaged({ apiKey, model, systemPrompt, userPrompt, 
  */
 export function createSaasServer(options = {}) {
   const db = openSaasDb(options.dbPath);
-  const adminSessions = new Set();
   const tokenCache = new Map();
   const completionHandler = options.completionHandler || callOpenRouterManaged;
   const googleVerifier = options.googleVerifier || verifyGoogleAccessToken;
 
   function requireAdmin(req, res) {
-    const tok = req.headers["x-admin-token"];
-    if (!tok || !adminSessions.has(String(tok))) {
+    const tok = String(req.headers["x-admin-token"] || "").trim();
+    if (!tok) {
       sendJson(res, 401, { error: "Admin authentication required." });
+      return false;
+    }
+    const row = db
+      .prepare("SELECT expires_at FROM admin_sessions WHERE token = ?")
+      .get(tok);
+    if (!row || new Date(`${row.expires_at}Z`).getTime() < Date.now()) {
+      if (row) {
+        db.prepare("DELETE FROM admin_sessions WHERE token = ?").run(tok);
+      }
+      sendJson(res, 401, { error: "Admin session expired. Please sign in again." });
       return false;
     }
     return true;
@@ -422,48 +507,74 @@ export function createSaasServer(options = {}) {
       }
 
       if (req.method === "POST" && path === "/api/client/ai/complete") {
-        const gUser = await authenticateGoogleUser(req);
-        const acc = resolveMemberAccount(db, gUser.email);
-        if (!acc) {
-          sendJson(res, 403, {
-            error: `Google account ${gUser.email} is not yet assigned to an active LawYours plan. Request activation in Plan & AI Access.`,
-          });
-          return;
-        }
-        if (acc.firm_status !== "active" || acc.member_status !== "active") {
-          sendJson(res, 403, {
-            error: "Your firm or member seat is currently suspended. Contact your firm administrator or LawYours Admin.",
-          });
-          return;
-        }
-
         const body = await readJsonBody(req);
         const actionType = ["crag", "brief", "draft_assist", "translate", "grammar_check"].includes(body.action_type)
           ? body.action_type
           : "crag";
         const systemPrompt = String(body.system_prompt || "");
         const userPrompt = String(body.user_prompt || "");
+        const guestToken = String(body.guest_token || "");
         if (!userPrompt.trim()) {
           sendJson(res, 400, { error: "Prompt cannot be empty." });
           return;
         }
 
-        if (acc.firm_queries_used >= acc.monthly_ai_queries) {
-          sendJson(res, 429, {
-            error: `Monthly firm AI query limit reached (${acc.firm_queries_used}/${acc.monthly_ai_queries}) on ${acc.plan_name} plan. Request an upgrade or switch to Offline Mode.`,
-          });
-          return;
+        let acc = null;
+        let trial = null;
+        if (!guestToken) {
+          const gUser = await authenticateGoogleUser(req);
+          acc = resolveMemberAccount(db, gUser.email);
+          if (!acc) {
+            const trialRow = getOrCreateTrialAccount(
+              db,
+              "email",
+              `email:${gUser.email}`,
+              gUser.email,
+              gUser.name
+            );
+            trial = trialRow;
+          }
+        } else {
+          trial = resolveTrialAccount(db, guestToken);
+          if (!trial) {
+            sendJson(res, 401, { error: "Guest trial session not found. Please restart the app." });
+            return;
+          }
         }
-        if (actionType === "brief" && acc.firm_briefs_used >= acc.monthly_briefs_limit) {
-          sendJson(res, 429, {
-            error: `Monthly Case Brief limit reached (${acc.firm_briefs_used}/${acc.monthly_briefs_limit}) on ${acc.plan_name} plan.`,
-          });
-          return;
-        }
-        if (actionType === "draft_assist" && acc.firm_drafts_used >= acc.monthly_drafts_limit) {
-          sendJson(res, 429, {
-            error: `Monthly Draft Assistant limit reached (${acc.firm_drafts_used}/${acc.monthly_drafts_limit}) on ${acc.plan_name} plan.`,
-          });
+
+        if (acc) {
+          if (acc.firm_status !== "active" || acc.member_status !== "active") {
+            sendJson(res, 403, {
+              error: "Your firm or member seat is currently suspended. Contact your firm administrator or LawYours Admin.",
+            });
+            return;
+          }
+          if (acc.firm_queries_used >= acc.monthly_ai_queries) {
+            sendJson(res, 429, {
+              error: `Monthly firm AI query limit reached (${acc.firm_queries_used}/${acc.monthly_ai_queries}) on ${acc.plan_name} plan. Request an upgrade.`,
+            });
+            return;
+          }
+          if (actionType === "brief" && acc.firm_briefs_used >= acc.monthly_briefs_limit) {
+            sendJson(res, 429, {
+              error: `Monthly Case Brief limit reached (${acc.firm_briefs_used}/${acc.monthly_briefs_limit}) on ${acc.plan_name} plan.`,
+            });
+            return;
+          }
+          if (actionType === "draft_assist" && acc.firm_drafts_used >= acc.monthly_drafts_limit) {
+            sendJson(res, 429, {
+              error: `Monthly Draft Assistant limit reached (${acc.firm_drafts_used}/${acc.monthly_drafts_limit}) on ${acc.plan_name} plan.`,
+            });
+            return;
+          }
+        } else if (trial) {
+          const quotaError = trialQuotaError(trial, actionType);
+          if (quotaError) {
+            sendJson(res, 429, { error: quotaError });
+            return;
+          }
+        } else {
+          sendJson(res, 403, { error: "Sign in with Google or continue as guest to use Managed AI." });
           return;
         }
 
@@ -475,50 +586,162 @@ export function createSaasServer(options = {}) {
           return;
         }
         const zdrEnforced = getSetting(db, "zdr_enforced", "true") !== "false";
+        const modelUsed = acc ? acc.openrouter_model : TRIAL_MODEL;
 
         const result = await completionHandler({
           apiKey,
-          model: acc.openrouter_model,
+          model: modelUsed,
           systemPrompt,
           userPrompt,
           zdrEnforced,
         });
 
+        const answerText = String(result?.content ?? "").trim();
+        if (!answerText) {
+          sendJson(res, 502, {
+            error: "LawYours Cloud returned an empty answer. This attempt was not counted against your quota — please retry.",
+          });
+          return;
+        }
+
         const briefInc = actionType === "brief" ? 1 : 0;
         const draftInc = actionType === "draft_assist" ? 1 : 0;
 
-        db.prepare(
-          `UPDATE firms
-           SET queries_used = queries_used + 1,
-               briefs_used = briefs_used + ?,
-               drafts_used = drafts_used + ?
-           WHERE id = ?`
-        ).run(briefInc, draftInc, acc.firm_id);
+        if (acc) {
+          db.prepare(
+            `UPDATE firms
+             SET queries_used = queries_used + 1,
+                 briefs_used = briefs_used + ?,
+                 drafts_used = drafts_used + ?
+             WHERE id = ?`
+          ).run(briefInc, draftInc, acc.firm_id);
 
-        db.prepare(
-          `UPDATE firm_members
-           SET queries_used = queries_used + 1,
-               briefs_used = briefs_used + ?,
-               drafts_used = drafts_used + ?,
-               last_active_at = datetime('now')
-           WHERE id = ?`
-        ).run(briefInc, draftInc, acc.member_id);
+          db.prepare(
+            `UPDATE firm_members
+             SET queries_used = queries_used + 1,
+                 briefs_used = briefs_used + ?,
+                 drafts_used = drafts_used + ?,
+                 last_active_at = datetime('now')
+             WHERE id = ?`
+          ).run(briefInc, draftInc, acc.member_id);
 
-        const estTokens =
-          result.totalTokens ||
-          Math.ceil((systemPrompt.length + userPrompt.length + result.content.length) / 4);
-        db.prepare(
-          "INSERT INTO usage_logs(firm_id, member_id, email, action_type, model_used, tokens_est) VALUES (?, ?, ?, ?, ?, ?)"
-        ).run(acc.firm_id, acc.member_id, acc.member_email, actionType, acc.openrouter_model, estTokens);
+          db.prepare(
+            "INSERT INTO usage_logs(firm_id, member_id, email, action_type, model_used, tokens_est) VALUES (?, ?, ?, ?, ?, ?)"
+          ).run(
+            acc.firm_id,
+            acc.member_id,
+            acc.member_email,
+            actionType,
+            modelUsed,
+            result.totalTokens || Math.ceil((systemPrompt.length + userPrompt.length + answerText.length) / 4)
+          );
+        } else {
+          db.prepare(
+            `UPDATE trial_accounts
+             SET queries_used = queries_used + 1,
+                 briefs_used = briefs_used + ?,
+                 drafts_used = drafts_used + ?
+             WHERE id = ?`
+          ).run(briefInc, draftInc, trial.id);
 
-        const updatedAcc = resolveMemberAccount(db, gUser.email);
+          db.prepare(
+            "INSERT INTO usage_logs(firm_id, member_id, email, action_type, model_used, tokens_est) VALUES (?, ?, ?, ?, ?, ?)"
+          ).run(
+            null,
+            null,
+            trial.email || "guest",
+            `trial_${actionType}`,
+            modelUsed,
+            result.totalTokens || Math.ceil((systemPrompt.length + userPrompt.length + answerText.length) / 4)
+          );
+        }
+
+        const refreshedTrial = trial ? db.prepare("SELECT * FROM trial_accounts WHERE id = ?").get(trial.id) : null;
+        const usage = acc
+          ? buildClientStatusPayload(db, resolveMemberAccount(db, acc.member_email))
+          : trialLimitPayload(refreshedTrial);
         sendJson(res, 200, {
-          content: result.content,
-          plan_name: updatedAcc.plan_name,
-          firm_name: updatedAcc.firm_name,
+          content: answerText,
+          plan_name: acc ? acc.plan_name : "Trial",
+          firm_name: acc ? acc.firm_name : "",
           zdr_enforced: zdrEnforced,
-          usage: buildClientStatusPayload(db, updatedAcc),
+          usage,
         });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/client/trial/guest") {
+        const body = await readJsonBody(req);
+        const deviceId = String(body.device_id || "").trim();
+        if (deviceId.length < 8) {
+          sendJson(res, 400, { error: "A valid device identifier is required for guest trials." });
+          return;
+        }
+        const trial = getOrCreateTrialAccount(db, "guest", `device:${deviceId}`, "", "Guest Advocate");
+        sendJson(res, 200, {
+          guest_token: trial.guest_token,
+          subscription: trialLimitPayload(trial),
+        });
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/client/trial") {
+        const trial = resolveTrialAccount(db, urlObj.searchParams.get("guest_token"));
+        if (!trial) {
+          sendJson(res, 401, { error: "Guest trial session not found." });
+          return;
+        }
+        sendJson(res, 200, { subscription: trialLimitPayload(trial) });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/client/trial/draft-created") {
+        const body = await readJsonBody(req);
+        let trial = body.guest_token ? resolveTrialAccount(db, body.guest_token) : null;
+        if (!trial && extractGoogleToken(req)) {
+          const gUser = await authenticateGoogleUser(req);
+          if (!resolveMemberAccount(db, gUser.email)) {
+            trial = getOrCreateTrialAccount(db, "email", `email:${gUser.email}`, gUser.email, gUser.name);
+          }
+        }
+        if (!trial) {
+          sendJson(res, 200, { counted: false });
+          return;
+        }
+        if (new Date(`${trial.expires_at}Z`).getTime() < Date.now()) {
+          sendJson(res, 429, { error: "Your 7-day LawYours trial has ended. Apply for a plan to continue creating drafts." });
+          return;
+        }
+        if (trial.drafts_created >= TRIAL_LIMITS.draftsCreated) {
+          sendJson(res, 429, {
+            error: `Trial draft creation limit reached (${trial.drafts_created}/${TRIAL_LIMITS.draftsCreated}). Apply for a plan to create more drafts.`,
+          });
+          return;
+        }
+        db.prepare("UPDATE trial_accounts SET drafts_created = drafts_created + 1 WHERE id = ?").run(trial.id);
+        const refreshed = db.prepare("SELECT * FROM trial_accounts WHERE id = ?").get(trial.id);
+        sendJson(res, 200, { counted: true, subscription: trialLimitPayload(refreshed) });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/client/trial/brief-built") {
+        const body = await readJsonBody(req);
+        let trial = body.guest_token ? resolveTrialAccount(db, body.guest_token) : null;
+        if (!trial && extractGoogleToken(req)) {
+          const gUser = await authenticateGoogleUser(req);
+          if (!resolveMemberAccount(db, gUser.email)) {
+            trial = getOrCreateTrialAccount(db, "email", `email:${gUser.email}`, gUser.email, gUser.name);
+          }
+        }
+        if (!trial) {
+          sendJson(res, 200, { counted: false });
+          return;
+        }
+        if (trial.briefs_synthesized < TRIAL_LIMITS.briefsSynthesized) {
+          db.prepare("UPDATE trial_accounts SET briefs_synthesized = briefs_synthesized + 1 WHERE id = ?").run(trial.id);
+        }
+        const refreshed = db.prepare("SELECT * FROM trial_accounts WHERE id = ?").get(trial.id);
+        sendJson(res, 200, { counted: true, subscription: trialLimitPayload(refreshed) });
         return;
       }
 
@@ -531,7 +754,10 @@ export function createSaasServer(options = {}) {
           return;
         }
         const token = randomBytes(24).toString("hex");
-        adminSessions.add(token);
+        db.prepare(
+          "INSERT INTO admin_sessions(token, expires_at) VALUES (?, datetime('now', '+12 hours'))"
+        ).run(token);
+        db.prepare("DELETE FROM admin_sessions WHERE expires_at < datetime('now')").run();
         sendJson(res, 200, { token });
         return;
       }
@@ -572,15 +798,95 @@ export function createSaasServer(options = {}) {
         const rawKey = getSetting(db, "openrouter_api_key", "");
         const zdrEnforced = getSetting(db, "zdr_enforced", "true") !== "false";
 
+        const trials = db
+          .prepare(
+            `SELECT id, identity_type, identity_key, email, display_name,
+                    started_at, expires_at, queries_used, briefs_used, drafts_used,
+                    briefs_synthesized, drafts_created, converted_firm_id
+             FROM trial_accounts
+             ORDER BY id DESC LIMIT 100`
+          )
+          .all()
+          .map((t) => ({
+            ...t,
+            expired: new Date(`${t.expires_at}Z`).getTime() < Date.now(),
+          }));
+
+        const planModelMismatch = db
+          .prepare(
+            `SELECT f.id, f.name, f.plan_id, p.openrouter_model
+             FROM firms f
+             JOIN subscription_plans p ON p.id = f.plan_id
+             WHERE f.status = 'active'`
+          )
+          .all()
+          .filter((f) => !f.openrouter_model || !f.openrouter_model.trim());
+
+        const orphanMembers = db
+          .prepare(
+            `SELECT m.id, m.email, m.firm_id
+             FROM firm_members m
+             LEFT JOIN firms f ON f.id = m.firm_id
+             WHERE f.id IS NULL`
+          )
+          .all();
+
+        const stats = {
+          firm_count: firms.length,
+          member_count: firms.reduce((acc, f) => acc + f.members.length, 0),
+          trial_count: trials.filter((t) => !t.expired).length,
+          expired_trial_count: trials.filter((t) => t.expired).length,
+          pending_requests: upgradeRequests.filter((r) => r.status === "pending").length,
+          total_queries: firms.reduce((acc, f) => acc + Number(f.queries_used || 0), 0),
+        };
+
+        const discrepancies = [
+          !rawKey.trim()
+            ? {
+                level: "error",
+                code: "no_openrouter_key",
+                message:
+                  "No master OpenRouter key configured. Every managed AI request (including trials) will fail with HTTP 503.",
+              }
+            : null,
+          planModelMismatch.length > 0
+            ? {
+                level: "error",
+                code: "plan_model_missing",
+                message: `${planModelMismatch.length} active firm(s) reference a plan with no OpenRouter model configured.`,
+              }
+            : null,
+          orphanMembers.length > 0
+            ? {
+                level: "warn",
+                code: "orphan_members",
+                message: `${orphanMembers.length} firm member seat(s) point at a firm group that no longer exists.`,
+              }
+            : null,
+          firms.some((f) => f.status === "active" && f.queries_used > f.monthly_ai_queries)
+            ? {
+                level: "warn",
+                code: "quota_exceeded",
+                message:
+                  "One or more active firms have already exceeded their monthly AI query limit.",
+              }
+            : null,
+        ].filter(Boolean);
+
         sendJson(res, 200, {
           settings: {
             has_openrouter_key: Boolean(rawKey.trim()),
             masked_openrouter_key: maskKey(rawKey),
             zdr_enforced: zdrEnforced,
+            trial_model: TRIAL_MODEL,
+            trial_limits: TRIAL_LIMITS,
           },
+          stats,
+          discrepancies,
           plans,
           firms,
           upgrade_requests: upgradeRequests,
+          trials,
           usage_logs: usageLogs,
         });
         return;

@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  RotateCcw,
   Save,
   Send,
   Sparkles,
@@ -40,6 +41,7 @@ import {
   isTauriRuntime,
   listTemplates,
   saveCaseDraft,
+  reportTrialDraftCreated,
   saveDraftExportToVault,
   uploadGeneratedToDrive,
 } from "../lib/tauri";
@@ -398,6 +400,18 @@ export function DraftingStudioView({
     }
   }
 
+  async function enforceTrialDraftCap(): Promise<string | null> {
+    if (activeDraftId !== null) {
+      return null;
+    }
+    try {
+      const res = await reportTrialDraftCreated();
+      return res.counted ? null : null;
+    } catch (err) {
+      return String(err);
+    }
+  }
+
   async function handleSaveDraftToCase() {
     if (!activeCase) {
       onNotify("Select or create a case matter first.");
@@ -409,6 +423,11 @@ export function DraftingStudioView({
     }
     setSavingDraft(true);
     try {
+      const capError = await enforceTrialDraftCap();
+      if (capError) {
+        onNotify(capError);
+        return;
+      }
       const effectiveTitle = draftTitle.trim() || detail?.title || "Legal Draft";
       const saved = await saveCaseDraft({
         id: activeDraftId,
@@ -577,13 +596,22 @@ export function DraftingStudioView({
     onNotify("Reverted last edit.");
   }
 
+  function stripLineEditPrefix(text: string): string {
+    let out = text;
+    for (let i = 0; i < 8; i += 1) {
+      const next = out.replace(/^\s*(?:Replace\s+line\s+\d+\s+with\s*:?|Line\s+\d+\s*:)\s*/i, "");
+      if (next === out) {
+        break;
+      }
+      out = next;
+    }
+    return out.trimStart();
+  }
+
   function handleSelectLineForEdit(lineNo: number) {
     setSelectedLineNumber(lineNo);
     setAssistantOpen(true);
-    setAssistantInput((prev) => {
-      const cleaned = prev.replace(/^Line \d+:\s*/i, "");
-      return `Replace line ${lineNo} with: ${cleaned}`;
-    });
+    setAssistantInput((prev) => `Replace line ${lineNo} with: ${stripLineEditPrefix(prev)}`);
   }
 
   async function handleRunGrammarCheck() {
@@ -607,7 +635,7 @@ export function DraftingStudioView({
     if (!issue.suggestion || issue.category === "Placeholder") {
       setSelectedLineNumber(issue.line_number);
       setAssistantOpen(true);
-      setAssistantInput(`Line ${issue.line_number}: `);
+      setAssistantInput(`Replace line ${issue.line_number} with: `);
       return;
     }
     const lines = renderedText.split("\n");
@@ -1184,6 +1212,18 @@ export function DraftingStudioView({
               </div>
             </div>
             <div style={{ display: "flex", gap: "6px" }}>
+              {assistantTurns.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ color: "#ffffff", padding: "4px 8px", fontSize: "11px" }}
+                  onClick={() => setAssistantTurns([])}
+                  title="Clear conversation"
+                >
+                  <RotateCcw size={13} />
+                  <span>Clear</span>
+                </button>
+              )}
               {previousBody !== null && (
                 <button
                   type="button"
@@ -1296,6 +1336,21 @@ export function DraftingStudioView({
                 >
                   {listening ? <MicOff size={13} /> : <Mic size={13} />}
                   <span>{translatingVoice ? "Translating..." : listening ? "Stop Mic" : "Voice Input"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ fontSize: "11.5px", padding: "5px 10px", border: "1px solid var(--border)" }}
+                  onClick={() => {
+                    setAssistantInput("");
+                    setSelectedLineNumber(null);
+                    setInterimSpeech("");
+                  }}
+                  disabled={!assistantInput && selectedLineNumber === null}
+                  title="Clear the message box and line selection"
+                >
+                  <RotateCcw size={13} />
+                  <span>Clear</span>
                 </button>
               </div>
               <button

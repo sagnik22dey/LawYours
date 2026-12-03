@@ -79,23 +79,92 @@ export interface UsageLogRecord {
   created_at: string;
 }
 
+export interface TrialAccountRecord {
+  id: number;
+  identity_type: "guest" | "email";
+  identity_key: string;
+  email: string;
+  display_name: string;
+  started_at: string;
+  expires_at: string;
+  queries_used: number;
+  briefs_used: number;
+  drafts_used: number;
+  briefs_synthesized: number;
+  drafts_created: number;
+  converted_firm_id: number | null;
+  expired: boolean;
+}
+
+export interface AdminDiscrepancy {
+  level: "error" | "warn";
+  code: string;
+  message: string;
+}
+
+export interface AdminStats {
+  firm_count: number;
+  member_count: number;
+  trial_count: number;
+  expired_trial_count: number;
+  pending_requests: number;
+  total_queries: number;
+}
+
 export interface AdminOverview {
   settings: {
     has_openrouter_key: boolean;
     masked_openrouter_key: string;
     zdr_enforced: boolean;
+    trial_model: string;
+    trial_limits: {
+      days: number;
+      queries: number;
+      briefs: number;
+      drafts: number;
+      briefsSynthesized: number;
+      draftsCreated: number;
+    };
   };
+  stats: AdminStats;
+  discrepancies: AdminDiscrepancy[];
   plans: PlanRecord[];
   firms: FirmGroupRecord[];
   upgrade_requests: UpgradeRequestRecord[];
+  trials: TrialAccountRecord[];
   usage_logs: UsageLogRecord[];
 }
 
+/**
+ * Error carrying the HTTP status so callers can distinguish auth failures from transport errors.
+ */
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init);
-  const data = await resp.json();
+  let resp: Response;
+  try {
+    resp = await fetch(url, init);
+  } catch (err) {
+    throw new ApiError(`Cannot reach the LawYours server: ${String(err)}`, 0);
+  }
+  let data: unknown;
+  try {
+    data = await resp.json();
+  } catch {
+    throw new ApiError(`Server returned HTTP ${resp.status} with no JSON body.`, resp.status);
+  }
   if (!resp.ok) {
-    throw new Error(data?.error || `HTTP ${resp.status}`);
+    const message =
+      (data as { error?: string })?.error || `HTTP ${resp.status}`;
+    throw new ApiError(message, resp.status);
   }
   return data as T;
 }

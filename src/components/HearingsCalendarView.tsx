@@ -81,6 +81,24 @@ function daysBadge(isoDate: string): { label: string; cls: string } {
   return { label: `In ${diff} days`, cls: "badge-emerald" };
 }
 
+const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function toISODate(d: Date): string {
+  const m = `${d.getMonth() + 1}`.padStart(2, "0");
+  const day = `${d.getDate()}`.padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function addDays(d: Date, n: number): Date {
+  const c = new Date(d);
+  c.setDate(c.getDate() + n);
+  return c;
+}
+
+function startOfWeekMonday(d: Date): Date {
+  return addDays(d, -((d.getDay() + 6) % 7));
+}
+
 /**
  * Displays scheduled case hearings, argument dates, ledger date suggestions, and Google Calendar reminder sync.
  */
@@ -111,6 +129,10 @@ export function HearingsCalendarView({
   const [piiMinimized, setPiiMinimized] = useState(true);
   const [busySave, setBusySave] = useState(false);
   const [busySync, setBusySync] = useState(false);
+  const [calMode, setCalMode] = useState<"day" | "week" | "month">("month");
+  const [cursorDate, setCursorDate] = useState(() => new Date());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
 
   const calendarConsented = consents.some((c) => c.purpose === "google_calendar" && c.consented);
 
@@ -137,8 +159,68 @@ export function HearingsCalendarView({
     return events.filter((e) => e.case_id === activeCase.id);
   }, [events, scopeFilter, activeCase]);
 
+  const detailDate = selectedDate ?? toISODate(cursorDate);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CaseEventRecord[]>();
+    for (const ev of visibleEvents) {
+      const list = map.get(ev.event_date) ?? [];
+      list.push(ev);
+      map.set(ev.event_date, list);
+    }
+    return map;
+  }, [visibleEvents]);
+
+  const monthCells = useMemo(() => {
+    const first = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1);
+    const gridStart = startOfWeekMonday(first);
+    return Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  }, [cursorDate]);
+
+  const weekDays = useMemo(() => {
+    const s = startOfWeekMonday(cursorDate);
+    return Array.from({ length: 7 }, (_, i) => addDays(s, i));
+  }, [cursorDate]);
+
+  const periodLabel = useMemo(() => {
+    if (calMode === "month") {
+      return cursorDate.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    }
+    if (calMode === "week") {
+      const s = startOfWeekMonday(cursorDate);
+      const e = addDays(s, 6);
+      return `${s.toLocaleDateString("en-IN", { day: "numeric", month: "short" })} – ${e.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`;
+    }
+    return new Date(`${detailDate}T00:00:00`).toLocaleDateString("en-IN", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  }, [calMode, cursorDate, detailDate]);
+
+  const dayDetailEvents = eventsByDate.get(detailDate) ?? [];
+
+  function navigateCal(dir: number) {
+    setSelectedDate(null);
+    if (calMode === "month") {
+      setCursorDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth() + dir, 1));
+    } else if (calMode === "week") {
+      setCursorDate(addDays(cursorDate, dir * 7));
+    } else {
+      setCursorDate(addDays(cursorDate, dir));
+    }
+  }
+
+  function goToday() {
+    const now = new Date();
+    setCursorDate(now);
+    setSelectedDate(toISODate(now));
+  }
+
   function resetForm() {
     setEditingId(null);
+    setScheduleOpen(false);
     setCaseId(activeCase?.id ?? cases[0]?.id ?? 1);
     setTitle("");
     setEventType("hearing");
@@ -154,6 +236,7 @@ export function HearingsCalendarView({
 
   function startEdit(ev: CaseEventRecord) {
     setEditingId(ev.id);
+    setScheduleOpen(true);
     setCaseId(ev.case_id);
     setTitle(ev.title);
     setEventType(ev.event_type);
@@ -263,6 +346,19 @@ export function HearingsCalendarView({
             </span>
             <button
               type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: "12px", padding: "5px 10px" }}
+              onClick={() => {
+                resetForm();
+                setScheduleOpen(true);
+              }}
+              title="Open the hearing / argument date scheduler"
+            >
+              <Plus size={14} />
+              <span>Schedule Hearing</span>
+            </button>
+            <button
+              type="button"
               className="btn btn-primary"
               disabled={busySync || !isTauriRuntime()}
               onClick={handleCalendarSync}
@@ -292,7 +388,20 @@ export function HearingsCalendarView({
         </div>
       </section>
 
-      <section className="card">
+      {scheduleOpen && (
+        <div
+          className="modal-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Schedule Hearing or Argument Date"
+          onClick={() => setScheduleOpen(false)}
+        >
+          <section
+            className="modal-panel"
+            id="hearing-form-card"
+            style={{ maxWidth: "640px", maxHeight: "88vh", overflowY: "auto" }}
+            onClick={(e) => e.stopPropagation()}
+          >
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <Plus size={18} color="var(--gold-dark)" />
@@ -470,7 +579,9 @@ export function HearingsCalendarView({
             </button>
           </div>
         </form>
-      </section>
+          </section>
+        </div>
+      )}
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
         <div className="filter-pills-row" style={{ margin: 0 }}>
@@ -494,6 +605,244 @@ export function HearingsCalendarView({
           </button>
         </div>
       </div>
+
+      <section className="card">
+        <div className="card-header" style={{ flexWrap: "wrap", gap: "10px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-secondary" style={{ fontSize: "12px", padding: "5px 10px" }} onClick={() => navigateCal(-1)} aria-label="Previous period">
+              ‹
+            </button>
+            <button type="button" className="btn btn-secondary" style={{ fontSize: "12px", padding: "5px 10px" }} onClick={goToday}>
+              Today
+            </button>
+            <button type="button" className="btn btn-secondary" style={{ fontSize: "12px", padding: "5px 10px" }} onClick={() => navigateCal(1)} aria-label="Next period">
+              ›
+            </button>
+            <h3 className="card-title" style={{ margin: 0 }}>{periodLabel}</h3>
+          </div>
+          <div className="filter-pills-row" style={{ margin: 0 }}>
+            {(["day", "week", "month"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`filter-pill ${calMode === m ? "active" : ""}`}
+                onClick={() => setCalMode(m)}
+              >
+                <span>{m.charAt(0).toUpperCase() + m.slice(1)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          {calMode === "month" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: "4px" }}>
+              {WEEKDAY_LABELS.map((w) => (
+                <div key={w} className="mono-meta" style={{ textAlign: "center", fontWeight: 700, padding: "4px 0" }}>
+                  {w}
+                </div>
+              ))}
+              {monthCells.map((d) => {
+                const iso = toISODate(d);
+                const cellEvents = eventsByDate.get(iso) ?? [];
+                const inMonth = d.getMonth() === cursorDate.getMonth();
+                const isToday = iso === toISODate(new Date());
+                const isSelected = iso === detailDate;
+                return (
+                  <button
+                    key={iso}
+                    type="button"
+                    onClick={() => {
+                      setCursorDate(d);
+                      setSelectedDate(iso);
+                    }}
+                    style={{
+                      minHeight: "72px",
+                      padding: "4px 5px",
+                      textAlign: "left",
+                      fontSize: "11px",
+                      cursor: "pointer",
+                      borderRadius: "6px",
+                      border: isSelected ? "2px solid var(--gold-dark)" : "1px solid var(--border)",
+                      background: isToday ? "#fdf6e3" : inMonth ? "var(--bg-parchment)" : "#f4f1ea",
+                      opacity: inMonth ? 1 : 0.55,
+                      color: "var(--ink)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "2px",
+                      fontFamily: "inherit",
+                    }}
+                  >
+                    <span style={{ fontWeight: isToday ? 800 : 600, color: isToday ? "var(--crimson)" : "var(--navy)" }}>
+                      {d.getDate()}
+                    </span>
+                    {cellEvents.slice(0, 2).map((ev) => (
+                      <span
+                        key={ev.id}
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          background: ev.event_type === "hearing" ? "#e8eef7" : "#f5ecd8",
+                          color: "var(--navy)",
+                          borderRadius: "4px",
+                          padding: "1px 4px",
+                          fontSize: "10px",
+                        }}
+                      >
+                        {ev.title}
+                      </span>
+                    ))}
+                    {cellEvents.length > 2 && (
+                      <span className="mono-meta" style={{ fontSize: "9.5px" }}>+{cellEvents.length - 2} more</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {calMode === "week" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: "6px" }}>
+              {weekDays.map((d) => {
+                const iso = toISODate(d);
+                const cellEvents = eventsByDate.get(iso) ?? [];
+                const isToday = iso === toISODate(new Date());
+                const isSelected = iso === detailDate;
+                return (
+                  <button
+                    key={iso}
+                    type="button"
+                    onClick={() => {
+                      setCursorDate(d);
+                      setSelectedDate(iso);
+                    }}
+                    style={{
+                      minHeight: "140px",
+                      padding: "6px",
+                      textAlign: "left",
+                      cursor: "pointer",
+                      borderRadius: "6px",
+                      border: isSelected ? "2px solid var(--gold-dark)" : "1px solid var(--border)",
+                      background: isToday ? "#fdf6e3" : "var(--bg-parchment)",
+                      color: "var(--ink)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "4px",
+                      fontFamily: "inherit",
+                    }}
+                  >
+                    <span className="mono-meta" style={{ fontWeight: 700, color: isToday ? "var(--crimson)" : "var(--navy)", whiteSpace: "nowrap", overflow: "visible", fontSize: "10.5px" }}>
+                      {WEEKDAY_LABELS[(d.getDay() + 6) % 7]}
+                    </span>
+                    <span style={{ fontWeight: 800, fontSize: "13px", color: isToday ? "var(--crimson)" : "var(--navy)" }}>
+                      {d.getDate()}
+                    </span>
+                    {cellEvents.map((ev) => (
+                      <span
+                        key={ev.id}
+                        style={{
+                          fontSize: "10.5px",
+                          background: ev.event_type === "hearing" ? "#e8eef7" : "#f5ecd8",
+                          color: "var(--navy)",
+                          borderRadius: "4px",
+                          padding: "3px 5px",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          display: "-webkit-box",
+                          WebkitLineClamp: 3,
+                          WebkitBoxOrient: "vertical",
+                        }}
+                      >
+                        {ev.start_time ? `${ev.start_time} ` : ""}{ev.title}
+                      </span>
+                    ))}
+                    {cellEvents.length === 0 && (
+                      <span className="mono-meta" style={{ fontSize: "10px", opacity: 0.6 }}>—</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+              <h4 style={{ margin: 0, fontSize: "14px", color: "var(--navy)" }}>
+                {new Date(`${detailDate}T00:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+              </h4>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: "12px", padding: "5px 10px" }}
+                onClick={() => {
+                  setEventDate(detailDate);
+                  setScheduleOpen(true);
+                }}
+              >
+                <Plus size={13} /> Schedule on this date
+              </button>
+            </div>
+            {dayDetailEvents.length === 0 ? (
+              <div className="mono-meta" style={{ padding: "8px 2px" }}>
+                No hearings or arguments scheduled on this date.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {dayDetailEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "4px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      background: "var(--bg-parchment)",
+                      border: "1px solid var(--border)",
+                      fontSize: "12.5px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        <span className="badge badge-navy">
+                          {EVENT_TYPES.find((t) => t.id === ev.event_type)?.label ?? ev.event_type}
+                        </span>
+                        <strong style={{ color: "var(--navy)" }}>{ev.title}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: "12px", padding: "4px 10px" }}
+                        onClick={() => startEdit(ev)}
+                      >
+                        View / Edit
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", color: "var(--ink-muted)" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                        <Clock size={13} color="var(--navy)" />
+                        <span>{ev.start_time} – {ev.end_time}</span>
+                      </span>
+                      <span>Matter: <strong>{ev.case_name}</strong></span>
+                      {ev.court_hall && (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                          <MapPin size={13} color="var(--navy)" />
+                          <span>{ev.court_hall}</span>
+                        </span>
+                      )}
+                    </div>
+                    {ev.notes && (
+                      <div style={{ fontSize: "12px", color: "var(--ink)", background: "#fff", padding: "6px 8px", borderRadius: "6px", border: "1px solid var(--border)" }}>
+                        {ev.notes}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
         {visibleEvents.length === 0 ? (

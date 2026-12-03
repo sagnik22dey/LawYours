@@ -36,6 +36,7 @@ import {
   isTauriRuntime,
 } from "../lib/tauri";
 import { RichLegalText } from "./RichLegalText";
+import { CaseFileTree } from "./CaseFileTree";
 
 interface CaseLibraryViewProps {
   viewMode: "files" | "ledger" | "brief";
@@ -287,6 +288,7 @@ export function CaseLibraryView({
                         <th>Field</th>
                         <th>Extracted Value</th>
                         <th>Source Document</th>
+                        <th>Confidence</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -301,6 +303,19 @@ export function CaseLibraryView({
                             {formatLedgerValue(entry.field, entry.value)}
                           </td>
                           <td style={{ color: "var(--ink-muted)" }}>{entry.doc_title}</td>
+                          <td>
+                            <span
+                              className={
+                                entry.confidence >= 0.95
+                                  ? "badge badge-emerald"
+                                  : entry.confidence >= 0.9
+                                    ? "badge badge-navy"
+                                    : "badge badge-amber"
+                              }
+                            >
+                              {Math.round(entry.confidence * 100)}%
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -356,6 +371,35 @@ export function CaseLibraryView({
               <RefreshCw size={16} />
               <span>{busyBrief ? "Synthesizing Brief..." : briefText ? "Refresh Case Brief" : "Synthesize Case Brief"}</span>
             </button>
+
+            <div className="brief-input-strip">
+              <div className="brief-input-item">
+                <span className="brief-input-num">{documents.length}</span>
+                <span className="brief-input-label">Documents indexed</span>
+              </div>
+              <div className="brief-input-item">
+                <span className="brief-input-num">{documents.reduce((a, d) => a + d.chunk_count, 0)}</span>
+                <span className="brief-input-label">Sections to synthesise</span>
+              </div>
+              <div className="brief-input-item">
+                <span className="brief-input-num">{ledgerEntries.length}</span>
+                <span className="brief-input-label">Verified ledger facts</span>
+              </div>
+              <div className="brief-input-item">
+                <span className="brief-input-num">
+                  {new Set(documents.map((d) => d.folder_category)).size}
+                </span>
+                <span className="brief-input-label">Litigation folders</span>
+              </div>
+            </div>
+
+            <div className="brief-engine-note">
+              {busyBrief
+                ? "Reading every indexed section, ledger fact, and chronology entry to build the brief."
+                : ledgerEntries.length === 0
+                  ? "No ledger facts extracted yet (parties, sections, dates). The brief will rely on raw document text only — ingest more files for a stronger brief."
+                  : `${ledgerEntries.filter((e) => e.field === "key_date").length} chronology dates and ${ledgerEntries.filter((e) => e.field === "section").length} statutory citations will be carried into the brief.`}
+            </div>
           </div>
         </section>
 
@@ -656,6 +700,35 @@ export function CaseLibraryView({
         </h3>
         <span className="badge badge-navy">{filteredDocs.length} shown</span>
       </div>
+
+      <section className="card">
+        <div className="card-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <FolderOpen size={17} color="var(--navy)" />
+            <div>
+              <h3 className="card-title" style={{ fontSize: "15.5px" }}>
+                Matter File Structure
+              </h3>
+              <div style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
+                {folderFilter === "all"
+                  ? "Every indexed file grouped by litigation folder"
+                  : `Filtered to ${formatFolderLabel(folderFilter)}`}
+              </div>
+            </div>
+          </div>
+          <span className="badge badge-emerald">
+            {folderFilter === "all" ? documents.length : filteredDocs.length} file(s)
+          </span>
+        </div>
+        <div className="card-body">
+          <CaseFileTree
+            caseName={activeCase?.name ?? "Matter"}
+            documents={filteredDocs}
+            onViewChunks={onViewChunks}
+            onDeleteDoc={onDeleteDoc}
+          />
+        </div>
+      </section>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         {filteredDocs.length === 0 ? (

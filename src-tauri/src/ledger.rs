@@ -726,6 +726,33 @@ pub fn purge_expired_cases(conn: &Connection, retention_days: i64) -> Result<i64
     Ok(deleted as i64)
 }
 
+/// Permanently deletes one case and all dependent document data, bypassing the recycle-bin window.
+pub fn purge_case_permanently(conn: &Connection, case_id: i64) -> Result<Vec<String>, LedgerError> {
+    let vault_paths: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT vault_path FROM documents WHERE case_id = ?1")?;
+        let rows = stmt
+            .query_map(params![case_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().filter(|p| !p.trim().is_empty()).collect()
+    };
+
+    conn.execute(
+        "DELETE FROM embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE doc_id IN (SELECT id FROM documents WHERE case_id = ?1))",
+        params![case_id],
+    )?;
+    conn.execute(
+        "DELETE FROM ledger WHERE doc_id IN (SELECT id FROM documents WHERE case_id = ?1)",
+        params![case_id],
+    )?;
+    conn.execute(
+        "DELETE FROM chunks WHERE doc_id IN (SELECT id FROM documents WHERE case_id = ?1)",
+        params![case_id],
+    )?;
+    conn.execute("DELETE FROM documents WHERE case_id = ?1", params![case_id])?;
+    conn.execute("DELETE FROM cases WHERE id = ?1", params![case_id])?;
+    Ok(vault_paths)
+}
+
 /// Renames an existing case matter.
 pub fn rename_case(conn: &Connection, case_id: i64, name: &str) -> Result<(), LedgerError> {
     let device_id = get_or_create_device_id(conn)?;
@@ -968,8 +995,8 @@ pub fn delete_document(conn: &Connection, doc_id: i64) -> Result<(), LedgerError
         "UPDATE documents SET deleted_at = datetime('now'), updated_at = datetime('now'), revision = revision + 1 WHERE id = ?1",
         params![doc_id],
     )?;
-    conn.execute("DELETE FROM chunks WHERE doc_id = ?1", params![doc_id])?;
     conn.execute("DELETE FROM ledger WHERE doc_id = ?1", params![doc_id])?;
+    conn.execute("DELETE FROM chunks WHERE doc_id = ?1", params![doc_id])?;
     Ok(())
 }
 
@@ -1250,6 +1277,110 @@ pub fn save_case_event(conn: &Connection, input: &SaveCaseEventInput) -> Result<
     get_case_event(conn, id)?.ok_or_else(|| LedgerError::Path("event not found".into()))
 }
 
+/// A hearing or argument event pulled from the user's Google Calendar.
+#[derive(Debug, Clone)]
+pub struct PulledEvent {
+    pub google_event_id: String,
+    pub etag: String,
+    pub summary: String,
+    pub location: String,
+    pub description: String,
+    pub event_date: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub sync_id: Option<String>,
+}
+
+/// Inserts or refreshes pulled Google Calendar events into a case docket, returning the count of newly added rows.
+pub fn upsert_pulled_events(
+    conn: &Connection,
+    case_id: i64,
+    pulled: &[PulledEvent],
+) -> Result<usize, LedgerError> {
+    let device_id = get_or_create_device_id(conn)?;
+    let mut inserted = 0usize;
+
+    for ev in pulled {
+        let existing: Option<(i64, Option<String>)> = conn
+            .query_row(
+                "SELECT id, google_etag FROM case_events WHERE google_event_id = ?1",
+                params![ev.google_event_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()
+            .or_else(|| {
+                ev.sync_id.as_ref().and_then(|sid| {
+                    conn.query_row(
+                        "SELECT id, google_etag FROM case_events WHERE sync_id = ?1",
+                        params![sid],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok()
+                })
+            });
+
+        if let Some((id, current_etag)) = existing {
+            if current_etag.as_deref() == Some(ev.etag.as_str()) {
+                continue;
+            }
+            conn.execute(
+                "UPDATE case_events
+                 SET title = ?2, event_date = ?3, start_time = ?4, end_time = ?5,
+                     court_hall = ?6, notes = ?7, google_event_id = ?8,
+                     google_calendar_id = 'primary', google_etag = ?9,
+                     version = version + 1, updated_at = datetime('now'),
+                     updated_by_device = ?10, deleted_at = NULL
+                 WHERE id = ?1",
+                params![
+                    id,
+                    ev.summary,
+                    ev.event_date,
+                    ev.start_time,
+                    ev.end_time,
+                    ev.location,
+                    ev.description,
+                    ev.google_event_id,
+                    ev.etag,
+                    device_id
+                ],
+            )?;
+            continue;
+        }
+
+        let sync_id = ev
+            .sync_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        conn.execute(
+            "INSERT INTO case_events(
+                sync_id, case_id, title, event_type, event_date, start_time, end_time,
+                court_hall, notes, reminder_minutes_primary, reminder_minutes_secondary,
+                google_event_id, google_calendar_id, google_etag,
+                sync_to_calendar, version, updated_at, updated_by_device
+             )
+             VALUES (?1, ?2, ?3, 'hearing', ?4, ?5, ?6, ?7, ?8, 2880, 1440,
+                     ?9, 'primary', ?10, 1, 1, datetime('now'), ?11)",
+            params![
+                sync_id,
+                case_id,
+                ev.summary,
+                ev.event_date,
+                ev.start_time,
+                ev.end_time,
+                ev.location,
+                ev.description,
+                ev.google_event_id,
+                ev.etag,
+                device_id
+            ],
+        )?;
+        inserted += 1;
+    }
+
+    Ok(inserted)
+}
+
 /// Lists active scheduled hearings and deadlines, optionally filtered by case ID.
 pub fn list_case_events(conn: &Connection, case_id: Option<i64>) -> Result<Vec<CaseEventRecord>, LedgerError> {
     let sql = if case_id.is_some() {
@@ -1421,6 +1552,16 @@ pub fn list_sync_audit(conn: &Connection, limit: i64) -> Result<Vec<SyncAuditEnt
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Deletes sync audit log entries older than the given retention window in days.
+pub fn prune_sync_audit(conn: &Connection, retention_days: i64) -> Result<usize, LedgerError> {
+    let days = retention_days.max(1);
+    let removed = conn.execute(
+        "DELETE FROM sync_audit_log WHERE created_at < datetime('now', '-' || ?1 || ' days')",
+        params![days],
+    )?;
+    Ok(removed)
 }
 
 fn map_precedent_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CasePrecedentRecord> {

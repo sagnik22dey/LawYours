@@ -20,6 +20,7 @@ import {
   Scale,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -171,7 +172,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   const [exportPreviewDoc, setExportPreviewDoc] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const [webQuery, setWebQuery] = useState(QUICK_LEGAL_QUERIES[0]);
+  const [webQuery, setWebQuery] = useState("");
   const [searchScope, setSearchScope] = useState<SearchScope>("all");
   const [courtHint, setCourtHint] = useState("");
   const [yearHint, setYearHint] = useState("");
@@ -182,6 +183,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   const [searxngUrl, setSearxngUrl] = useState(loadStoredSearxngUrl);
   const [tavilyKey, setTavilyKey] = useState("");
   const [webBusy, setWebBusy] = useState(false);
+  const [showSearchExtras, setShowSearchExtras] = useState(false);
   const [matchingBusy, setMatchingBusy] = useState(false);
   const [inspectingUrl, setInspectingUrl] = useState<string | null>(null);
   const [webBackend, setWebBackend] = useState<string | null>(null);
@@ -197,6 +199,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   const [webError, setWebError] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [mobileTab, setMobileTab] = useState<"chat" | "search">("chat");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const localPiiError = detectClientPii(webQuery) || detectClientPii(courtHint) || detectClientPii(yearHint);
 
@@ -458,6 +461,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
         .join(" ");
       const res = await webSearch(combinedQuery, searchScope, searxngUrl, tavilyKey);
       setWebBackend(res.backend);
+      setShowSearchExtras(false);
       setWebHits(
         res.hits.map((h) => ({
           title: h.title,
@@ -506,6 +510,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
         tavilyKey,
       );
       setWebBackend(`${res.backend} · Case Ranked`);
+      setShowSearchExtras(false);
       setWebQuery(res.query_used);
       setWebHits(res.hits);
       onNotify(`Ranked ${res.hits.length} court judgments against active case criteria.`);
@@ -653,7 +658,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <MessageSquare size={18} color="var(--navy)" />
-                <h3 className="card-title">Argument Prep &amp; Precedent Synthesis</h3>
+                <h3 className="card-title">Argument Prep</h3>
               </div>
               <div style={{ fontSize: "12px", color: "var(--ink-subtle)", marginTop: "2px" }}>
                 Grounded in local matter records + automatic PII-free Supreme Court &amp; High Court precedent lookup
@@ -946,7 +951,18 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
               </div>
             </div>
               <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-                {webBackend && rightMode === "web" && <span className="badge badge-navy">{webBackend}</span>}
+                {webBackend && rightMode === "web" && <span className="badge badge-navy desktop-only">{webBackend}</span>}
+                <button
+                  type="button"
+                  className="btn btn-secondary mobile-only"
+                  style={{ fontSize: "11.5px", padding: "5px 9px" }}
+                  onClick={() => setMobileFiltersOpen(true)}
+                  aria-label="Open search filters and sources"
+                >
+                  <SlidersHorizontal size={13} />
+                  <span>Filters</span>
+                </button>
+                <div className="filter-pills-row desktop-only">
                 <button
                   type="button"
                   className={`filter-pill ${rightMode === "web" ? "active" : ""}`}
@@ -979,6 +995,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                   <BookOpen size={12} />
                   <span>Bare Acts ({bareHits.length})</span>
                 </button>
+                </div>
               </div>
             </div>
 
@@ -1122,7 +1139,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                     <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                       <select
                         aria-label="Filter by Indian Act"
-                        className="select-field"
+                        className="select-field desktop-only"
                         style={{ width: "auto", minWidth: "180px" }}
                         value={actFilter}
                         onChange={(e) => setActFilter(e.target.value)}
@@ -1224,7 +1241,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                         <select
                           aria-label="Court tier scope"
-                          className="select-field"
+                          className="select-field desktop-only"
                           style={{ width: "auto", minWidth: "165px" }}
                           value={searchScope}
                           onChange={(e) => setSearchScope(e.target.value as SearchScope)}
@@ -1264,6 +1281,26 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                         </button>
                       </div>
 
+                      {(webHits.length > 0 || webError) && (
+                        <div className="desktop-only" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", fontSize: "12px", padding: "4px 2px" }}>
+                          <span style={{ color: "var(--navy)", fontWeight: 600 }}>
+                            {webBusy || matchingBusy ? "Searching…" : `${webHits.length} result${webHits.length === 1 ? "" : "s"}${webBackend ? ` · ${webBackend}` : ""}`}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ fontSize: "11px", padding: "4px 8px", border: "1px solid var(--border)" }}
+                            onClick={() => setShowSearchExtras((v) => !v)}
+                          >
+                            {showSearchExtras ? "Hide filters & sources ▴" : "Filters & sources ▾"}
+                          </button>
+                        </div>
+                      )}
+
+                      {localPiiError && <div className="badge badge-crimson">{localPiiError}</div>}
+
+                      {showSearchExtras && (
+                      <>
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                         <input
                           className="input-field"
@@ -1280,8 +1317,6 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                           onChange={(e) => setYearHint(e.target.value)}
                         />
                       </div>
-
-                      {localPiiError && <div className="badge badge-crimson">{localPiiError}</div>}
 
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                         {QUICK_LEGAL_QUERIES.map((q) => (
@@ -1396,6 +1431,8 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                           />
                         </div>
                       </details>
+                      </>
+                      )}
                     </form>
 
                     {webError && (
@@ -1407,7 +1444,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       </div>
                     )}
 
-                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: "140px" }}>
+                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: showSearchExtras ? "140px" : "320px" }}>
                       {webHits.length === 0 && !webError ? (
                         <div style={{ padding: "24px 16px", textAlign: "center", background: "var(--bg-parchment)", border: "1px dashed var(--border-strong)", borderRadius: "8px", color: "var(--ink-muted)", fontSize: "13px" }}>
                           Precedent matches from your Argument Prep queries or manual searches appear here for quick citation copying.
@@ -1505,6 +1542,184 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                   </div>
             </section>
           </div>
+
+          {mobileFiltersOpen && (
+            <div
+              className="filter-sheet-scrim"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Search filters and sources"
+              onClick={() => setMobileFiltersOpen(false)}
+            >
+              <div className="filter-sheet-panel" onClick={(e) => e.stopPropagation()}>
+                <div className="card-header" style={{ padding: "12px 14px" }}>
+                  <h3 className="card-title" style={{ fontSize: "14px" }}>Filters &amp; Sources</h3>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setMobileFiltersOpen(false)}
+                    aria-label="Close filters"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="filter-sheet-body">
+                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                    <span style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>VIEW</span>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                      {([
+                        { id: "web", label: "Case Law", icon: <Globe size={12} /> },
+                        { id: "pinned", label: `Pinned (${pinnedPrecedents.length})`, icon: <Bookmark size={12} /> },
+                        { id: "saved", label: `Saved (${savedArguments.length})`, icon: <FileText size={12} /> },
+                        { id: "bare", label: `Bare Acts (${bareHits.length})`, icon: <BookOpen size={12} /> },
+                      ] as const).map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          className={`filter-pill ${rightMode === v.id ? "active" : ""}`}
+                          onClick={() => {
+                            setRightMode(v.id);
+                            setMobileFiltersOpen(false);
+                          }}
+                        >
+                          {v.icon}
+                          <span>{v.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {rightMode === "web" && (
+                    <>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        <label htmlFor="mobile-court-scope" style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>
+                          COURT SCOPE
+                        </label>
+                        <select
+                          id="mobile-court-scope"
+                          className="select-field"
+                          value={searchScope}
+                          onChange={(e) => setSearchScope(e.target.value as SearchScope)}
+                        >
+                          <option value="all">All Indian Courts</option>
+                          <option value="supremecourt">Supreme Court (1950+)</option>
+                          <option value="highcourts">High Courts (All States)</option>
+                          <option value="districtcourts">District Courts &amp; Tribunals</option>
+                          <option value="ecourts">eCourts Judgments Portal</option>
+                          <option value="indiankanoon">Indian Kanoon</option>
+                          <option value="indiacode">India Code (Bare Acts)</option>
+                        </select>
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        <label htmlFor="mobile-court-hint" style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>
+                          OPTIONAL COURT FILTER
+                        </label>
+                        <input
+                          id="mobile-court-hint"
+                          className="input-field"
+                          placeholder="e.g. Delhi High Court, NCLAT"
+                          value={courtHint}
+                          onChange={(e) => setCourtHint(e.target.value)}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        <label htmlFor="mobile-year-hint" style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>
+                          YEAR / ERA
+                        </label>
+                        <input
+                          id="mobile-year-hint"
+                          className="input-field"
+                          placeholder="e.g. 1998"
+                          value={yearHint}
+                          onChange={(e) => setYearHint(e.target.value)}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        <span style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>SOURCES</span>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          {([
+                            { id: "indiacode", label: "India Code", icon: <Landmark size={13} /> },
+                            { id: "supremecourt", label: "Supreme Court", icon: <Scale size={13} /> },
+                            { id: "highcourts", label: "High Courts", icon: <Scale size={13} /> },
+                            { id: "ecourts", label: "eCourts", icon: <Landmark size={13} /> },
+                            { id: "indiankanoon", label: "Indian Kanoon", icon: <Scale size={13} /> },
+                            { id: "duckduckgo", label: "DuckDuckGo", icon: <Globe size={13} /> },
+                          ] as const).map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ fontSize: "12px", padding: "6px 10px" }}
+                              disabled={!webQuery.trim() || Boolean(localPiiError)}
+                              onClick={() => handleOpenResearchWindow(s.id, "webview")}
+                            >
+                              {s.icon}
+                              <span>{s.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <details style={{ fontSize: "12px", color: "var(--ink-muted)" }} open={Boolean(searxngUrl)}>
+                        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                          SearXNG &amp; Optional Tavily Search Settings
+                        </summary>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
+                          <input
+                            type="url"
+                            className="input-field"
+                            placeholder="SearXNG Base URL (optional, e.g. http://127.0.0.1:8080)"
+                            value={searxngUrl}
+                            onChange={(e) => handleSearxngChange(e.target.value)}
+                          />
+                          <input
+                            type="password"
+                            className="input-field"
+                            placeholder="Optional Tavily API Key (tvly-...)"
+                            value={tavilyKey}
+                            onChange={(e) => setTavilyKey(e.target.value)}
+                          />
+                        </div>
+                      </details>
+                    </>
+                  )}
+
+                  {rightMode === "bare" && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      <label htmlFor="mobile-act-filter" style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--ink-muted)" }}>
+                        ACT
+                      </label>
+                      <select
+                        id="mobile-act-filter"
+                        className="select-field"
+                        value={actFilter}
+                        onChange={(e) => setActFilter(e.target.value)}
+                      >
+                        {ACT_FILTERS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ marginTop: "4px" }}
+                    onClick={() => setMobileFiltersOpen(false)}
+                  >
+                    <Check size={14} />
+                    <span>Done</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {exportPreviewDoc !== null && (
             <div className="modal-scrim" role="dialog" aria-modal="true" aria-label="Downloadable Argument Preview">

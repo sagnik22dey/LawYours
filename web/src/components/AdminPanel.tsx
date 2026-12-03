@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   AdminOverview,
+  ApiError,
   PlanRecord,
   addFirmMember,
   adminLogin,
@@ -44,8 +45,10 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
   const [token, setToken] = useState<string>(() => window.sessionStorage.getItem(ADMIN_TOKEN_KEY) || "");
   const [passcode, setPasscode] = useState("");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [tab, setTab] = useState<"plans" | "firms" | "requests" | "openrouter">("firms");
+  const [tab, setTab] = useState<"plans" | "firms" | "requests" | "trials" | "openrouter">("firms");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
 
   const [openrouterKeyInput, setOpenrouterKeyInput] = useState("");
   const [zdrEnforced, setZdrEnforced] = useState(true);
@@ -66,7 +69,8 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
 
   const [draftPlans, setDraftPlans] = useState<Record<string, PlanRecord>>({});
 
-  async function loadOverview(activeToken: string) {
+  async function loadOverview(activeToken: string, announce = false) {
+    setRefreshing(true);
     try {
       const data = await fetchAdminOverview(activeToken);
       setOverview(data);
@@ -76,12 +80,31 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
         map[p.id] = p;
       }
       setDraftPlans(map);
+      setLoadedAt(new Date().toLocaleTimeString("en-IN", { hour12: false }));
+      if (announce) {
+        onNotify(
+          data.discrepancies.length > 0
+            ? `Refreshed — ${data.discrepancies.length} issue(s) need attention.`
+            : "Admin data refreshed.",
+        );
+      }
+      return true;
     } catch (err) {
-      if (String(err).includes("401")) {
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 401) {
         window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
         setToken("");
+        setOverview(null);
+        setLoadedAt(null);
+        onNotify("Admin session expired. Please sign in again.");
+      } else if (status === 0) {
+        onNotify(`Server unreachable — ${String(err)}`);
+      } else {
+        onNotify(`Admin load failed: ${String(err)}`);
       }
-      onNotify(`Admin load failed: ${String(err)}`);
+      return false;
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -90,6 +113,13 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
       void loadOverview(token);
     }
   }, [token]);
+
+  async function handleRefresh() {
+    if (!token) {
+      return;
+    }
+    await loadOverview(token, true);
+  }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -322,14 +352,24 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {loadedAt && (
+              <span style={{ fontSize: "11.5px", color: "var(--ink-subtle)" }}>
+                Updated {loadedAt}
+              </span>
+            )}
             <span className={`badge ${overview?.settings.has_openrouter_key ? "badge-emerald" : "badge-crimson"}`}>
               {overview?.settings.has_openrouter_key
                 ? `OpenRouter Key Active (${overview.settings.masked_openrouter_key})`
                 : "Master OpenRouter Key Missing"}
             </span>
-            <button type="button" className="btn btn-secondary" onClick={() => void loadOverview(token)}>
-              <RefreshCw size={14} />
-              <span>Refresh</span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+            >
+              <RefreshCw size={14} className={refreshing ? "spin" : undefined} />
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
             </button>
             <button type="button" className="btn btn-ghost" onClick={handleLogout}>
               <LogOut size={14} />
@@ -357,12 +397,42 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
             </div>
           </div>
           <div style={{ padding: "12px", borderRadius: "8px", background: "var(--bg-parchment)", border: "1px solid var(--border)" }}>
+            <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--ink-subtle)" }}>ACTIVE TRIALS</div>
+            <div style={{ fontSize: "24px", fontWeight: 800, color: "var(--navy)" }}>
+              {overview?.stats.trial_count ?? 0}
+            </div>
+          </div>
+          <div style={{ padding: "12px", borderRadius: "8px", background: "var(--bg-parchment)", border: "1px solid var(--border)" }}>
             <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--ink-subtle)" }}>ZDR PRIVACY POLICY</div>
             <div style={{ fontSize: "16px", fontWeight: 700, color: overview?.settings.zdr_enforced ? "var(--emerald)" : "var(--crimson)", marginTop: "6px" }}>
               {overview?.settings.zdr_enforced ? "Enforced (zdr: true)" : "Disabled"}
             </div>
           </div>
         </div>
+
+        {overview && overview.discrepancies.length > 0 && (
+          <div className="card-body" style={{ paddingTop: 0, display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--ink-subtle)" }}>
+              CONFIGURATION ISSUES ({overview.discrepancies.length})
+            </div>
+            {overview.discrepancies.map((d) => (
+              <div
+                key={d.code}
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "7px",
+                  fontSize: "12.5px",
+                  lineHeight: 1.45,
+                  border: `1px solid ${d.level === "error" ? "rgba(190,30,45,0.35)" : "rgba(201,162,77,0.5)"}`,
+                  background: d.level === "error" ? "rgba(190,30,45,0.07)" : "rgba(201,162,77,0.09)",
+                  color: d.level === "error" ? "var(--crimson)" : "#92400e",
+                }}
+              >
+                {d.message}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="toggle-group" style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
@@ -377,6 +447,10 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
         <button type="button" className={`toggle-btn ${tab === "requests" ? "active" : ""}`} onClick={() => setTab("requests")}>
           <ShieldCheck size={13} style={{ verticalAlign: "middle", marginRight: "6px" }} />
           Upgrade Requests ({pendingCount})
+        </button>
+        <button type="button" className={`toggle-btn ${tab === "trials" ? "active" : ""}`} onClick={() => setTab("trials")}>
+          <Activity size={13} style={{ verticalAlign: "middle", marginRight: "6px" }} />
+          Trial Accounts ({overview?.stats.trial_count ?? 0})
         </button>
         <button type="button" className={`toggle-btn ${tab === "openrouter" ? "active" : ""}`} onClick={() => setTab("openrouter")}>
           <KeyRound size={13} style={{ verticalAlign: "middle", marginRight: "6px" }} />
@@ -807,6 +881,85 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "trials" && (
+        <div className="card">
+          <div className="card-header">
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <Activity size={18} color="var(--gold-dark)" />
+              <div>
+                <h3 className="card-title" style={{ margin: 0 }}>7-Day Trial Accounts</h3>
+                <div style={{ fontSize: "11.5px", color: "var(--ink-subtle)" }}>
+                  Guest (device-bound) and unassigned Google accounts. Trial model:{" "}
+                  <code>{overview?.settings.trial_model ?? "—"}</code>
+                </div>
+              </div>
+            </div>
+            <span className="badge badge-navy">
+              {overview?.trials.length ?? 0} total · {overview?.stats.trial_count ?? 0} active ·{" "}
+              {overview?.stats.expired_trial_count ?? 0} expired
+            </span>
+          </div>
+
+          <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {!overview || overview.trials.length === 0 ? (
+              <div style={{ fontSize: "12.5px", color: "var(--ink-muted)", padding: "14px 0", textAlign: "center" }}>
+                No trial accounts yet. Guests and unassigned Google sign-ins appear here after their first AI request.
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Identity</th>
+                      <th>Type</th>
+                      <th>Queries</th>
+                      <th>Briefs</th>
+                      <th>Drafts</th>
+                      <th>Created</th>
+                      <th>Expires</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.trials.map((t) => {
+                      const lim = overview.settings.trial_limits;
+                      const nearQuota = t.queries_used >= lim.queries;
+                      return (
+                        <tr key={t.id}>
+                          <td style={{ fontWeight: 600, color: "var(--navy)" }}>
+                            {t.email || t.display_name || "Guest Advocate"}
+                          </td>
+                          <td>
+                            <span className="badge badge-navy">{t.identity_type === "guest" ? "Guest" : "Google"}</span>
+                          </td>
+                          <td style={{ color: nearQuota ? "var(--crimson)" : "var(--ink)" }}>
+                            {t.queries_used}/{lim.queries}
+                          </td>
+                          <td>{t.briefs_used}/{lim.briefs}</td>
+                          <td>{t.drafts_used}/{lim.drafts}</td>
+                          <td style={{ color: "var(--ink-muted)" }}>{t.drafts_created}</td>
+                          <td style={{ color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
+                            {t.started_at?.slice(0, 10)}
+                          </td>
+                          <td style={{ color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
+                            {t.expires_at?.slice(0, 10)}
+                          </td>
+                          <td>
+                            <span className={t.expired ? "badge badge-crimson" : "badge badge-emerald"}>
+                              {t.expired ? "Expired" : "Active"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

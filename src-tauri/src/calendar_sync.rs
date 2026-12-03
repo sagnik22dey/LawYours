@@ -19,12 +19,13 @@ pub enum CalendarError {
     Sql(#[from] rusqlite::Error),
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, Default)]
 pub struct CalendarSyncReport {
     pub created: usize,
     pub updated: usize,
     pub deleted: usize,
     pub skipped: usize,
+    pub pulled: usize,
     pub errors: Vec<String>,
 }
 
@@ -130,13 +131,7 @@ pub async fn sync_events_remote(
     pii_minimized: bool,
 ) -> Result<(CalendarSyncReport, Vec<CalendarLinkUpdate>), CalendarError> {
     let client = reqwest::Client::new();
-    let mut report = CalendarSyncReport {
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        skipped: 0,
-        errors: Vec::new(),
-    };
+    let mut report = CalendarSyncReport::default();
     let mut link_updates = Vec::new();
 
     for ev in events {
@@ -348,4 +343,81 @@ pub fn suggest_dates_from_ledger(conn: &Connection, case_id: i64) -> Result<Vec<
         }
     }
     Ok(out)
+}
+
+fn parse_google_times(start_raw: &str, end_raw: &str) -> (String, String, String) {
+    let date = start_raw.get(0..10).unwrap_or("").to_string();
+    let start_time = start_raw.get(11..16).unwrap_or("10:30").to_string();
+    let end_time = end_raw.get(11..16).unwrap_or("11:30").to_string();
+    (date, start_time, end_time)
+}
+
+fn parse_google_event(item: &serde_json::Value) -> Option<ledger::PulledEvent> {
+    if item["status"].as_str() == Some("cancelled") {
+        return None;
+    }
+    let google_event_id = item["id"].as_str()?.to_string();
+    let start_raw = item["start"]["dateTime"]
+        .as_str()
+        .or_else(|| item["start"]["date"].as_str())
+        .unwrap_or("");
+    let end_raw = item["end"]["dateTime"]
+        .as_str()
+        .or_else(|| item["end"]["date"].as_str())
+        .unwrap_or("");
+    let (event_date, start_time, end_time) = parse_google_times(start_raw, end_raw);
+    if event_date.is_empty() {
+        return None;
+    }
+    Some(ledger::PulledEvent {
+        google_event_id,
+        etag: item["etag"].as_str().unwrap_or("").to_string(),
+        summary: item["summary"]
+            .as_str()
+            .unwrap_or("Untitled Hearing")
+            .trim()
+            .to_string(),
+        location: item["location"].as_str().unwrap_or("").trim().to_string(),
+        description: item["description"].as_str().unwrap_or("").trim().to_string(),
+        event_date,
+        start_time,
+        end_time,
+        sync_id: item["extendedProperties"]["private"]["lawyoursSyncId"]
+            .as_str()
+            .map(|s| s.to_string()),
+    })
+}
+
+/// Pulls hearing and argument events from the user's primary Google Calendar for a date window.
+pub async fn pull_events_remote(
+    access_token: &str,
+    time_min: &str,
+    time_max: &str,
+) -> Result<Vec<ledger::PulledEvent>, CalendarError> {
+    let client = reqwest::Client::new();
+    let url = format!(
+        "{}?timeMin={}&timeMax={}&singleEvents=true&orderBy=startTime&maxResults=250",
+        CALENDAR_EVENTS_BASE,
+        urlencoding::encode(time_min),
+        urlencoding::encode(time_max)
+    );
+    let resp = client
+        .get(&url)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| CalendarError::Http(e.to_string()))?;
+    if resp.status().as_u16() == 401 {
+        return Err(CalendarError::Unauthorized);
+    }
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(CalendarError::Http(format!("calendar pull failed: {}", text)));
+    }
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| CalendarError::Http(e.to_string()))?;
+    let items = v["items"].as_array().cloned().unwrap_or_default();
+    Ok(items.iter().filter_map(parse_google_event).collect())
 }

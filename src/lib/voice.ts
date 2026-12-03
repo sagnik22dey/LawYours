@@ -65,6 +65,7 @@ export function startHybridVoiceCapture(callbacks: VoiceCaptureCallbacks): Voice
     const clean = rawTranscript.trim();
     if (!clean) {
       callbacks.onStateChange(false, false);
+      callbacks.onError("No speech was captured. Move closer to the microphone, speak clearly, and tap the mic again.");
       return;
     }
     if (callbacks.langCode === "en-IN") {
@@ -86,27 +87,59 @@ export function startHybridVoiceCapture(callbacks: VoiceCaptureCallbacks): Voice
 
   if (win.LawYoursAndroidVoice && win.LawYoursAndroidVoice.isAvailable?.()) {
     let cleanedUp = false;
+    const segments: string[] = [];
+    let lastError: string | null = null;
+    let stopFallback: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      window.removeEventListener("lawyours-voice-result", handler);
+      if (stopFallback) {
+        clearTimeout(stopFallback);
+        stopFallback = null;
+      }
+    };
+
     const handler = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ text?: string; isFinal?: boolean; error?: string }>).detail;
-      if (!detail) {
+      const detail = (
+        ev as CustomEvent<{ text?: string; isFinal?: boolean; error?: string; done?: boolean }>
+      ).detail;
+      if (!detail || cleanedUp) {
         return;
       }
       if (!detail.isFinal) {
         if (detail.text && callbacks.onInterim) {
-          callbacks.onInterim(detail.text);
+          callbacks.onInterim([...segments, detail.text].join(" ").trim());
         }
         return;
       }
-      if (!cleanedUp) {
-        cleanedUp = true;
-        window.removeEventListener("lawyours-voice-result", handler);
+      const chunk = (detail.text || "").trim();
+      if (chunk) {
+        segments.push(chunk);
+        if (callbacks.onInterim) {
+          callbacks.onInterim(segments.join(" "));
+        }
       }
       if (detail.error) {
-        callbacks.onStateChange(false, false);
-        callbacks.onError(detail.error);
-        return;
+        lastError = detail.error;
       }
-      void finalizeTranscript(detail.text || "");
+      if (detail.done) {
+        cleanup();
+        if (!segments.length) {
+          callbacks.onStateChange(false, false);
+          if (lastError) {
+            callbacks.onError(lastError);
+          }
+          return;
+        }
+        if (lastError) {
+          callbacks.onError(lastError);
+        }
+        void finalizeTranscript(segments.join(" "));
+      }
     };
 
     window.addEventListener("lawyours-voice-result", handler);
@@ -116,13 +149,20 @@ export function startHybridVoiceCapture(callbacks: VoiceCaptureCallbacks): Voice
     return {
       stop: () => {
         win.LawYoursAndroidVoice?.stopListening();
-        setTimeout(() => {
-          if (!cleanedUp) {
-            cleanedUp = true;
-            window.removeEventListener("lawyours-voice-result", handler);
+        if (stopFallback) {
+          clearTimeout(stopFallback);
+        }
+        stopFallback = setTimeout(() => {
+          if (cleanedUp) {
+            return;
+          }
+          cleanup();
+          if (segments.length) {
+            void finalizeTranscript(segments.join(" "));
+          } else {
             callbacks.onStateChange(false, false);
           }
-        }, 1200);
+        }, 1500);
       },
     };
   }

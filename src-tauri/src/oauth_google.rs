@@ -13,7 +13,6 @@ const GOOGLE_AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth
 const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_ENDPOINT: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 const GOOGLE_REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
-const ANDROID_REDIRECT_URI: &str = "com.lawyours.app:/oauth2redirect";
 
 const DEFAULT_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events";
 
@@ -393,6 +392,15 @@ pub async fn sign_in_desktop(
     .await
 }
 
+/// Builds the Google-approved Android redirect URI from an Android OAuth client ID.
+fn android_redirect_uri(client_id: &str) -> String {
+    let numeric = client_id
+        .trim()
+        .strip_suffix(".apps.googleusercontent.com")
+        .unwrap_or(client_id.trim());
+    format!("com.googleusercontent.apps.{numeric}:/oauth2redirect")
+}
+
 /// Prepares an Android PKCE authorization request and persists pending state locally.
 pub fn begin_mobile_auth(conn: &Connection) -> Result<MobileAuthStart, OAuthError> {
     let cfg = load_oauth_config(conn);
@@ -403,15 +411,16 @@ pub fn begin_mobile_auth(conn: &Connection) -> Result<MobileAuthStart, OAuthErro
     } else {
         return Err(OAuthError::MissingClientId);
     };
+    let redirect_uri = android_redirect_uri(&client_id);
     let state = generate_state_token();
     let verifier = generate_pkce_verifier();
     let challenge = pkce_challenge(&verifier);
-    let auth_url = build_auth_url(&client_id, ANDROID_REDIRECT_URI, &state, &challenge);
+    let auth_url = build_auth_url(&client_id, &redirect_uri, &state, &challenge);
 
     let pending = PendingPkce {
         state,
         code_verifier: verifier,
-        redirect_uri: ANDROID_REDIRECT_URI.to_string(),
+        redirect_uri: redirect_uri.clone(),
         client_id,
         client_secret: String::new(),
     };
@@ -420,7 +429,7 @@ pub fn begin_mobile_auth(conn: &Connection) -> Result<MobileAuthStart, OAuthErro
 
     Ok(MobileAuthStart {
         auth_url,
-        redirect_uri: ANDROID_REDIRECT_URI.to_string(),
+        redirect_uri,
     })
 }
 

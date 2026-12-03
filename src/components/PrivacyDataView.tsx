@@ -19,11 +19,14 @@ import {
   SyncSettingsStatus,
   beginMobileGoogleAuth,
   completeMobileGoogleAuth,
+  deleteAuditLogsOlderThan,
   disconnectGoogleAccount,
   eraseAllData,
   isTauriRuntime,
+  openAuthUrlInBrowser,
   recordConsentPurpose,
   recordDriveConsent,
+  setAuditRetention,
   setSyncPassphrase,
   signInGoogleDesktop,
   syncGoogleCalendar,
@@ -122,7 +125,7 @@ export function PrivacyDataView({
       if (googleAuth?.is_android) {
         const start = await beginMobileGoogleAuth();
         setMobileAuthUrl(start.auth_url);
-        window.open(start.auth_url, "_blank", "noopener,noreferrer");
+        openAuthUrlInBrowser(start.auth_url);
         onNotify("Complete Google Sign-In in the browser; you will be redirected back to LawYours.");
       } else {
         const status = await signInGoogleDesktop();
@@ -149,6 +152,32 @@ export function PrivacyDataView({
       onNotify(`Connected Google account: ${status.email}`);
     } catch (err) {
       onNotify(`Mobile OAuth completion failed: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSetAuditRetention(days: number) {
+    setBusy(true);
+    try {
+      await setAuditRetention(days);
+      await onRefreshSyncState();
+      onNotify(`Audit logs now kept for ${days} days; older entries removed automatically.`);
+    } catch (err) {
+      onNotify(`Failed to update audit retention: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteAuditOlderThan(days: number) {
+    setBusy(true);
+    try {
+      const removed = await deleteAuditLogsOlderThan(days);
+      await onRefreshSyncState();
+      onNotify(removed > 0 ? `Deleted ${removed} audit log entr${removed === 1 ? "y" : "ies"} older than ${days} days.` : `No audit logs older than ${days} days.`);
+    } catch (err) {
+      onNotify(`Failed to delete audit logs: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -471,13 +500,39 @@ export function PrivacyDataView({
         </div>
       </div>
 
-      {syncSettings && syncSettings.audit_logs.length > 0 && (
+      {syncSettings && (
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">Sync &amp; OAuth Audit Log</h3>
             <span className="badge badge-navy">{syncSettings.audit_logs.length} events</span>
           </div>
           <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12px" }}>
+              <span style={{ color: "var(--navy)" }}>Keep logs for:</span>
+              {[7, 15, 30].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`filter-pill${syncSettings.audit_retention_days === d ? " active" : ""}`}
+                  disabled={busy}
+                  onClick={() => handleSetAuditRetention(d)}
+                >
+                  {d} days
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: "12px", marginLeft: "auto" }}
+                disabled={busy}
+                onClick={() => handleDeleteAuditOlderThan(syncSettings.audit_retention_days)}
+              >
+                <Trash2 size={13} /> Delete older than {syncSettings.audit_retention_days} days
+              </button>
+            </div>
+            {syncSettings.audit_logs.length === 0 && (
+              <p className="mono-meta" style={{ padding: "6px 2px" }}>No audit events recorded yet.</p>
+            )}
             {syncSettings.audit_logs.map((log) => (
               <div
                 key={log.id}

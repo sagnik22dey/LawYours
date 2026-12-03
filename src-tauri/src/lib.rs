@@ -319,6 +319,16 @@ fn delete_case(db: State<'_, AppDb>, case_id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn purge_case_permanently(db: State<'_, AppDb>, case_id: i64) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    let vault_paths = ledger::purge_case_permanently(&conn, case_id).map_err(|e| e.to_string())?;
+    for p in vault_paths {
+        remove_vault_file(&p);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn list_deleted_cases(db: State<'_, AppDb>) -> Result<Vec<ledger::CaseRecord>, String> {
     let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
     ledger::list_deleted_cases(&conn).map_err(|e| e.to_string())
@@ -1138,6 +1148,46 @@ fn save_ai_config(
     llm::save_ai_config(&conn, input)
 }
 
+/// Starts (or resumes) a 7-day guest trial bound to this device.
+#[tauri::command]
+async fn start_guest_trial_cmd(db: State<'_, AppDb>) -> Result<serde_json::Value, String> {
+    let device_id = {
+        let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+        let id = ledger::get_or_create_device_id(&conn).map_err(|e| e.to_string())?;
+        let _ = ledger::set_setting(&conn, "google_oauth_tokens", "");
+        let _ = ledger::set_setting(&conn, "google_pending_pkce", "");
+        id
+    };
+    llm::start_guest_trial(&device_id).await
+}
+
+#[tauri::command]
+async fn get_guest_trial_cmd() -> Result<serde_json::Value, String> {
+    llm::fetch_guest_trial().await
+}
+
+#[tauri::command]
+fn get_guest_trial_token_cmd() -> Option<String> {
+    llm::guest_trial_token()
+}
+
+#[tauri::command]
+fn clear_guest_trial_cmd() {
+    llm::clear_guest_trial_token();
+}
+
+#[tauri::command]
+async fn report_trial_draft_created_cmd(db: State<'_, AppDb>) -> Result<serde_json::Value, String> {
+    let token = resolve_valid_google_token(&db).await.ok();
+    llm::report_trial_draft_created(token.as_deref()).await
+}
+
+#[tauri::command]
+async fn report_trial_brief_built_cmd(db: State<'_, AppDb>) -> Result<serde_json::Value, String> {
+    let token = resolve_valid_google_token(&db).await.ok();
+    llm::report_trial_brief_built(token.as_deref()).await
+}
+
 /// Fetches active firm group, tier, and usage limits for the signed-in Google account.
 #[tauri::command]
 async fn get_subscription_status(db: State<'_, AppDb>) -> Result<serde_json::Value, String> {
@@ -1629,6 +1679,7 @@ pub struct SyncSettingsStatus {
     pub last_synced_at: Option<String>,
     pub device_id: String,
     pub calendar_pii_minimized: bool,
+    pub audit_retention_days: i64,
     pub audit_logs: Vec<ledger::SyncAuditEntry>,
 }
 
@@ -1898,6 +1949,69 @@ async fn sync_google_calendar(
 }
 
 #[tauri::command]
+async fn pull_google_calendar(
+    db: State<'_, AppDb>,
+    case_id: Option<i64>,
+    days_back: Option<i64>,
+    days_forward: Option<i64>,
+) -> Result<calendar_sync::CalendarSyncReport, String> {
+    let consent = {
+        let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+        ledger::get_consent_purpose(&conn, "google_calendar").map_err(|e| e.to_string())?
+    };
+    if !consent.consented {
+        return Err(calendar_sync::CalendarError::ConsentRequired.to_string());
+    }
+    let target_case = {
+        let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+        match case_id {
+            Some(cid) => Some(ledger::get_case(&conn, cid).map_err(|e| e.to_string())?
+                .ok_or_else(|| "case not found".to_string())?),
+            None => ledger::list_cases(&conn).map_err(|e| e.to_string())?.into_iter().next(),
+        }
+    };
+    let Some(target_case) = target_case else {
+        return Err("Create a case before pulling from Google Calendar.".into());
+    };
+
+    let back = days_back.unwrap_or(30).clamp(0, 3650);
+    let forward = days_forward.unwrap_or(365).clamp(1, 3650);
+    let now = chrono::Local::now();
+    let time_min = (now - chrono::Duration::days(back))
+        .format("%Y-%m-%dT00:00:00Z")
+        .to_string();
+    let time_max = (now + chrono::Duration::days(forward))
+        .format("%Y-%m-%dT23:59:59Z")
+        .to_string();
+
+    let token = resolve_valid_google_token(&db).await?;
+    let pulled = calendar_sync::pull_events_remote(&token, &time_min, &time_max)
+        .await
+        .map_err(|e| e.to_string())?;
+    let total = pulled.len();
+
+    let mut report = calendar_sync::CalendarSyncReport::default();
+    let inserted = {
+        let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+        ledger::upsert_pulled_events(&conn, target_case.id, &pulled).map_err(|e| e.to_string())?
+    };
+    report.pulled = total;
+    report.created = inserted;
+    report.updated = total.saturating_sub(inserted);
+
+    let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+    let _ = ledger::append_sync_audit(
+        &conn,
+        "calendar",
+        &format!(
+            "Calendar pull: {} fetched, {} new, {} refreshed",
+            report.pulled, report.created, report.updated
+        ),
+    );
+    Ok(report)
+}
+
+#[tauri::command]
 fn get_sync_settings(db: State<'_, AppDb>) -> Result<SyncSettingsStatus, String> {
     let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
     let has_passphrase = ledger::get_setting(&conn, "sync_passphrase")
@@ -1912,14 +2026,37 @@ fn get_sync_settings(db: State<'_, AppDb>) -> Result<SyncSettingsStatus, String>
         .flatten()
         .map(|v| v != "false")
         .unwrap_or(true);
+    let audit_retention_days = ledger::get_setting(&conn, "audit_retention_days")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(15)
+        .clamp(7, 365);
+    let _ = ledger::prune_sync_audit(&conn, audit_retention_days);
     let audit_logs = ledger::list_sync_audit(&conn, 15).unwrap_or_default();
     Ok(SyncSettingsStatus {
         has_passphrase,
         last_synced_at,
         device_id,
         calendar_pii_minimized,
+        audit_retention_days,
         audit_logs,
     })
+}
+
+#[tauri::command]
+fn set_audit_retention(db: State<'_, AppDb>, days: i64) -> Result<(), String> {
+    let days = days.clamp(7, 365);
+    let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+    ledger::set_setting(&conn, "audit_retention_days", &days.to_string()).map_err(|e| e.to_string())?;
+    ledger::prune_sync_audit(&conn, days).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_audit_logs_older_than(db: State<'_, AppDb>, days: i64) -> Result<usize, String> {
+    let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+    ledger::prune_sync_audit(&conn, days).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2085,6 +2222,9 @@ pub fn run() {
             }));
 
             let db_path = app.path().app_local_data_dir()?.join("lawyours.sqlite");
+            if let Ok(data_dir) = app.path().app_local_data_dir() {
+                llm::init_guest_token_store(data_dir);
+            }
             let conn = ledger::open(&db_path)?;
             ledger::purge_expired_cases(&conn, 30)?;
             if ledger::list_cases(&conn)?.is_empty() && ledger::list_deleted_cases(&conn)?.is_empty() {
@@ -2118,8 +2258,9 @@ pub fn run() {
             list_cases,
             create_case,
             rename_case,
-            delete_case,
-            list_deleted_cases,
+delete_case,
+        purge_case_permanently,
+        list_deleted_cases,
             restore_case,
             purge_deleted_cases,
             list_documents,
@@ -2166,8 +2307,11 @@ pub fn run() {
             complete_mobile_google_auth,
             disconnect_google_account,
             sync_google_calendar,
+            pull_google_calendar,
             get_sync_settings,
             set_sync_passphrase,
+            set_audit_retention,
+            delete_audit_logs_older_than,
             sync_now,
             get_case_generated_tree,
             wipe_remote_sync_data,
@@ -2182,6 +2326,12 @@ pub fn run() {
             get_ai_config,
             save_ai_config,
             get_subscription_status,
+        start_guest_trial_cmd,
+        get_guest_trial_cmd,
+        get_guest_trial_token_cmd,
+        clear_guest_trial_cmd,
+        report_trial_draft_created_cmd,
+        report_trial_brief_built_cmd,
             request_plan_upgrade,
             assist_draft,
             translate_speech_to_english,

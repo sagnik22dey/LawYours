@@ -409,6 +409,7 @@ pub struct CragContextSnapshot {
     pub model_active: bool,
     pub managed_auth: Option<(GoogleTokenBundle, GoogleOAuthConfig)>,
     pub anon_web_query: Option<String>,
+    pub conversational: bool,
 }
 
 /// Collects anonymized statutory sections and legal keywords for court-tiered precedent matching.
@@ -520,6 +521,47 @@ pub fn collect_case_matching_terms(
     }
 }
 
+/// Detects greetings and small-talk that carry no legal research intent.
+pub fn is_conversational_query(query: &str) -> bool {
+    let lower = query.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.len() > 6 {
+        return false;
+    }
+
+    let legal_markers = [
+        "section", "sec", "article", "act", "crpc", "bnss", "bsa", "cpc", "ipc", "bns",
+        "bail", "anticipatory", "quash", "divorce", "maintenance", "custody", "injunction",
+        "cheque", "dishonour", "limitation", "jurisdiction", "writ", "petition", "plaint",
+        "arbitration", "contract", "breach", "fraud", "evidence", "precedent", "judgment",
+        "verdict", "relief", "decree", "appeal", "revision", "eviction", "consumer", "notice",
+        "fir", "chargesheet", "affidavit", "order", "rule", "schedule", "ground", "prayer",
+        "argument", "draft", "case", "court", "matter", "hearing", "law", "legal", "advocate",
+    ];
+    if words.iter().any(|w| legal_markers.contains(w)) {
+        return false;
+    }
+    if lower.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+
+    let greetings = [
+        "hi", "hii", "hello", "helo", "hey", "heya", "yo", "namaste", "namaskar",
+        "good morning", "good afternoon", "good evening", "good night",
+        "thanks", "thank you", "thx", "ty", "ok", "okay", "k", "cool", "great",
+        "bye", "goodbye", "see you", "who are you", "what can you do",
+        "what do you do", "how are you", "help", "start", "test",
+    ];
+    greetings.iter().any(|g| lower == *g || lower.starts_with(&format!("{g} ")))
+}
+
 /// Collects local retrieval chunks, ledger highlights, pinned precedents, and engine credentials synchronously before async calls.
 pub fn prepare_crag_snapshot(
     conn: &rusqlite::Connection,
@@ -528,12 +570,13 @@ pub fn prepare_crag_snapshot(
     case_id: Option<i64>,
 ) -> Result<CragContextSnapshot, CragError> {
     let model_active = crate::model_manager::is_loaded(state);
+    let conversational = is_conversational_query(query);
     let mut sources = fts_retrieve(conn, query, case_id, 8)?;
     let used_fallback = sources.is_empty();
     if used_fallback {
         sources = fallback_chunks(conn, case_id, 6)?;
     }
-    if sources.is_empty() {
+    if sources.is_empty() && !conversational {
         return Err(CragError::NoResults);
     }
     let ledger_entries = if let Some(cid) = case_id {
@@ -556,6 +599,7 @@ pub fn prepare_crag_snapshot(
         model_active,
         managed_auth,
         anon_web_query,
+        conversational,
     })
 }
 
@@ -570,7 +614,7 @@ pub async fn execute_crag_async(
     let mut web_precedents: Vec<SearchHit> = Vec::new();
     let mut web_backend: Option<String> = None;
     let mut web_notice: Option<String> = None;
-    let web_query_used = if include_web_precedents {
+    let web_query_used = if include_web_precedents && !snapshot.conversational {
         snapshot.anon_web_query.clone()
     } else {
         None
@@ -589,23 +633,44 @@ pub async fn execute_crag_async(
     }
 
     let bare_query = web_query_used.as_deref().unwrap_or(query);
-    let bare_acts: Vec<BareActEntry> = bare_acts::search_bare_acts(bare_query, None)
-        .into_iter()
-        .take(4)
-        .collect();
+    let bare_acts: Vec<BareActEntry> = if snapshot.conversational {
+        Vec::new()
+    } else {
+        bare_acts::search_bare_acts(bare_query, None)
+            .into_iter()
+            .take(4)
+            .collect()
+    };
 
     let ledger_summary = build_clean_ledger_summary(&snapshot.ledger_entries);
 
     let (answer, engine_label, effective_model_active) =
         if let Some((bundle, oauth_cfg)) = &snapshot.managed_auth {
-            let system_prompt = "You are LawYours, a senior Indian litigation chambers assistant. \
+            let system_prompt = if snapshot.conversational {
+                "You are LawYours, a friendly Indian litigation chambers assistant. \
+                The advocate has sent a greeting or small-talk message with no legal research task. \
+                Respond warmly and briefly in 1-3 sentences: greet them back, introduce yourself as \
+                their chambers assistant, and offer 3-5 concrete things you can help with, phrased as a \
+                short markdown bullet list. Suggested capabilities: drafting arguments and pleadings, \
+                case-law and precedent research (Supreme Court, High Courts, eCourts, India Code), \
+                fact-checking a draft against the case record, chronology building from ingested files, \
+                and translating regional-language dictation into formal English. \
+                Do NOT invent facts or citations. Keep it conversational, not a legal opinion."
+            } else {
+                "You are LawYours, a senior Indian litigation chambers assistant. \
                 Prepare clear, court-ready legal arguments and fact-checks grounded strictly in the \
                 provided case excerpts, Indian Bare Act provisions, and verified legal precedents. Never invent facts, dates, or \
                 case citations not present in the context. Format clearly with markdown headings and \
-                bold labels. Do not include raw internal IDs like [chunk_10] or [doc_5].";
+                bold labels. Do not include raw internal IDs like [chunk_10] or [doc_5]."
+            };
 
             let mut ctx = String::new();
             ctx.push_str(&format!("QUESTION / ARGUMENT TASK:\n{query}\n\n"));
+            if snapshot.conversational {
+                if let Some(ref ls) = ledger_summary {
+                    ctx.push_str(&format!("ACTIVE MATTER (context only, do not recite):\n{ls}\n\n"));
+                }
+            } else {
             if let Some(ref ls) = ledger_summary {
                 ctx.push_str(&format!("MATTER LEDGER FACTS:\n{ls}\n\n"));
             }
@@ -672,6 +737,7 @@ pub async fn execute_crag_async(
             ctx.push_str(
                 "Respond with:\n1. **Core Argument & Legal Position**\n2. **Fact-Check Against Case Record**\n3. **Supporting Precedents & Statutory Grounds**\n4. **Potential Weaknesses / Counter-Arguments to Address**",
             );
+            }
 
             let (reply, label) =
                 llm::call_managed_ai_with_auth(bundle, oauth_cfg, "crag", system_prompt, &ctx)
