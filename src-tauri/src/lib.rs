@@ -931,6 +931,56 @@ fn delete_case_argument_cmd(
     ledger::delete_case_argument(&conn, argument_id).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn list_chat_messages_cmd(
+    db: State<'_, AppDb>,
+    case_id: i64,
+    surface: String,
+) -> Result<Vec<ledger::CaseChatMessageRecord>, String> {
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    ledger::list_chat_messages(&conn, case_id, &surface).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_chat_message_cmd(
+    db: State<'_, AppDb>,
+    input: ledger::SaveChatMessageInput,
+) -> Result<ledger::CaseChatMessageRecord, String> {
+    if input.content.trim().is_empty() && input.error.as_deref().unwrap_or("").trim().is_empty() {
+        return Err("chat message content cannot be empty".into());
+    }
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    ledger::save_chat_message(&conn, &input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_chat_messages_cmd(
+    db: State<'_, AppDb>,
+    case_id: i64,
+    surface: String,
+) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    ledger::clear_chat_messages(&conn, case_id, &surface).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_draft_versions_cmd(
+    db: State<'_, AppDb>,
+    draft_id: i64,
+) -> Result<Vec<ledger::DraftVersionRecord>, String> {
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    ledger::list_draft_versions(&conn, draft_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restore_draft_version_cmd(
+    db: State<'_, AppDb>,
+    version_id: i64,
+) -> Result<Option<ledger::CaseDraftRecord>, String> {
+    let conn = db.0.lock().map_err(|_| "db lock error".to_string())?;
+    ledger::restore_draft_version(&conn, version_id).map_err(|e| e.to_string())
+}
+
 /// Launches the user's system default browser for a PII-checked research URL.
 #[cfg(not(target_os = "android"))]
 fn open_in_system_browser(url: &str) -> Result<(), String> {
@@ -1466,7 +1516,9 @@ async fn assist_draft(
     };
 
     if use_cloud {
-        if let Ok(token) = resolve_valid_google_token(&db).await {
+        let google_token = resolve_valid_google_token(&db).await.unwrap_or_default();
+        let guest_active = llm::guest_trial_token().is_some();
+        if !google_token.trim().is_empty() || guest_active {
             let numbered = format_numbered_draft(&current_draft);
             let system_prompt = "You are an expert Indian legal drafting assistant. The draft is \
                 presented with [L1], [L2], ... line tags so you can locate exact lines or sections \
@@ -1480,7 +1532,7 @@ async fn assist_draft(
                 "TEMPLATE: {template_title}\nCASE LEDGER CONTEXT: {ledger_notes}\n\nADVOCATE INSTRUCTION: {trimmed_inst}\n\nNUMBERED CURRENT DRAFT:\n{numbered}"
             );
             let (raw, engine_label) =
-                llm::call_managed_ai(&token, "draft_assist", system_prompt, &user_prompt).await?;
+                llm::call_managed_ai(&google_token, "draft_assist", system_prompt, &user_prompt).await?;
             let cleaned = raw
                 .trim()
                 .trim_start_matches("```json")
@@ -1568,9 +1620,11 @@ async fn translate_speech_to_english(
         llm::load_ai_config(&conn).mode == "cloud"
     };
     if use_cloud {
-        if let Ok(token) = resolve_valid_google_token(&db).await {
+        let google_token = resolve_valid_google_token(&db).await.unwrap_or_default();
+        let guest_active = llm::guest_trial_token().is_some();
+        if !google_token.trim().is_empty() || guest_active {
             let (english_text, engine_label) =
-                llm::translate_to_english(&token, trimmed, &source_language).await?;
+                llm::translate_to_english(&google_token, trimmed, &source_language).await?;
             return Ok(TranslateSpeechResult {
                 english_text,
                 original_text: trimmed.to_string(),
@@ -1612,7 +1666,9 @@ async fn check_draft_grammar(
     };
 
     if want_ai && use_cloud {
-        if let Ok(token) = resolve_valid_google_token(&db).await {
+        let google_token = resolve_valid_google_token(&db).await.unwrap_or_default();
+        let guest_active = llm::guest_trial_token().is_some();
+        if !google_token.trim().is_empty() || guest_active {
             let numbered = format_numbered_draft(&content);
             let system_prompt = "You are a senior Indian legal editor and proofreader reviewing a \
                 court draft or contract. Check spelling, grammar, subject-verb agreement, punctuation, \
@@ -1625,7 +1681,7 @@ async fn check_draft_grammar(
                 \"summary\" (one concise sentence).";
             let user_prompt = format!("DOCUMENT TYPE: {template_title}\n\nNUMBERED TEXT:\n{numbered}");
             if let Ok((raw, ai_label)) =
-                llm::call_managed_ai(&token, "grammar_check", system_prompt, &user_prompt).await
+                llm::call_managed_ai(&google_token, "grammar_check", system_prompt, &user_prompt).await
             {
                 let cleaned = raw
                     .trim()
@@ -2297,6 +2353,11 @@ delete_case,
             list_case_arguments_cmd,
             save_case_argument,
             delete_case_argument_cmd,
+            list_chat_messages_cmd,
+            save_chat_message_cmd,
+            clear_chat_messages_cmd,
+            list_draft_versions_cmd,
+            restore_draft_version_cmd,
             open_legal_search_window,
             upload_generated_to_drive,
             get_google_oauth_config,

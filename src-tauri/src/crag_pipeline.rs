@@ -61,6 +61,7 @@ pub enum CragError {
     #[allow(dead_code)]
     #[error("model not loaded")]
     NotLoaded,
+    #[allow(dead_code)]
     #[error("no retrieval results for query")]
     NoResults,
     #[error(transparent)]
@@ -408,6 +409,7 @@ pub struct CragContextSnapshot {
     pub used_fallback: bool,
     pub model_active: bool,
     pub managed_auth: Option<(GoogleTokenBundle, GoogleOAuthConfig)>,
+    pub guest_trial_active: bool,
     pub anon_web_query: Option<String>,
     pub conversational: bool,
 }
@@ -576,9 +578,6 @@ pub fn prepare_crag_snapshot(
     if used_fallback {
         sources = fallback_chunks(conn, case_id, 6)?;
     }
-    if sources.is_empty() && !conversational {
-        return Err(CragError::NoResults);
-    }
     let ledger_entries = if let Some(cid) = case_id {
         case_ledger(conn, cid).unwrap_or_default()
     } else {
@@ -590,6 +589,7 @@ pub fn prepare_crag_snapshot(
         Vec::new()
     };
     let managed_auth = llm::active_managed_auth(conn);
+    let guest_trial_active = managed_auth.is_none() && llm::guest_trial_token().is_some();
     let anon_web_query = build_anonymized_precedent_query(query, &ledger_entries);
     Ok(CragContextSnapshot {
         sources,
@@ -598,6 +598,7 @@ pub fn prepare_crag_snapshot(
         used_fallback,
         model_active,
         managed_auth,
+        guest_trial_active,
         anon_web_query,
         conversational,
     })
@@ -645,7 +646,7 @@ pub async fn execute_crag_async(
     let ledger_summary = build_clean_ledger_summary(&snapshot.ledger_entries);
 
     let (answer, engine_label, effective_model_active) =
-        if let Some((bundle, oauth_cfg)) = &snapshot.managed_auth {
+        if snapshot.managed_auth.is_some() || snapshot.guest_trial_active {
             let system_prompt = if snapshot.conversational {
                 "You are LawYours, a friendly Indian litigation chambers assistant. \
                 The advocate has sent a greeting or small-talk message with no legal research task. \
@@ -690,6 +691,14 @@ pub async fn execute_crag_async(
                 ctx.push('\n');
             }
             ctx.push_str("CASE RECORD EXCERPTS:\n");
+            if snapshot.sources.is_empty() {
+                ctx.push_str(
+                    "No case documents have been ingested for this matter yet. \
+                     Answer from established Indian statutory law and general legal principles, \
+                     and state clearly that no case-file excerpts were available to ground the answer. \
+                     Do not invent facts, dates, party names, or citations.\n\n",
+                );
+            }
             for (i, c) in snapshot.sources.iter().take(6).enumerate() {
                 ctx.push_str(&format!("Excerpt {} ({}):\n{}\n\n", i + 1, c.title, c.text));
             }
@@ -739,9 +748,11 @@ pub async fn execute_crag_async(
             );
             }
 
-            let (reply, label) =
-                llm::call_managed_ai_with_auth(bundle, oauth_cfg, "crag", system_prompt, &ctx)
-                    .await?;
+            let (reply, label) = if let Some((bundle, oauth_cfg)) = &snapshot.managed_auth {
+                llm::call_managed_ai_with_auth(bundle, oauth_cfg, "crag", system_prompt, &ctx).await?
+            } else {
+                llm::call_managed_ai("", "crag", system_prompt, &ctx).await?
+            };
             (reply, label, true)
         } else if snapshot.model_active {
             let reply = synthesize_grounded_response(
@@ -974,6 +985,7 @@ pub struct BriefSnapshot {
     pub entries: Vec<LedgerEntry>,
     pub chunks: Vec<RetrievedChunk>,
     pub managed_auth: Option<(GoogleTokenBundle, GoogleOAuthConfig)>,
+    pub guest_trial_active: bool,
 }
 
 /// Reads case documents, ledger entries, chunks, and active engine config from SQLite before brief generation.
@@ -1010,12 +1022,14 @@ pub fn prepare_brief_snapshot(
         .map_err(|e| CragError::Sql(e.to_string()))?;
 
     let managed_auth = llm::active_managed_auth(conn);
+    let guest_trial_active = managed_auth.is_none() && llm::guest_trial_token().is_some();
     Ok(BriefSnapshot {
         case_name,
         documents,
         entries,
         chunks,
         managed_auth,
+        guest_trial_active,
     })
 }
 
@@ -1140,7 +1154,7 @@ pub async fn build_case_brief_async(
         }
     }
 
-    if let Some((bundle, oauth_cfg)) = &snapshot.managed_auth {
+    if snapshot.managed_auth.is_some() || snapshot.guest_trial_active {
         if !snapshot.chunks.is_empty() {
             let system_prompt = "You are a senior Indian legal chambers clerk. Produce a clean, \
                 court-ready Case Brief in markdown using EXACTLY these five Roman-numeral headings in order:\n\
@@ -1200,9 +1214,11 @@ pub async fn build_case_brief_async(
                 prompt.push_str(&format!("--- Excerpt {} ({}) ---\n{}\n\n", idx + 1, c.title, c.text));
             }
 
-            let (generated, engine_label) =
-                llm::call_managed_ai_with_auth(bundle, oauth_cfg, "brief", system_prompt, &prompt)
-                    .await?;
+            let (generated, engine_label) = if let Some((bundle, oauth_cfg)) = &snapshot.managed_auth {
+                llm::call_managed_ai_with_auth(bundle, oauth_cfg, "brief", system_prompt, &prompt).await?
+            } else {
+                llm::call_managed_ai("", "brief", system_prompt, &prompt).await?
+            };
             let flagged = verify_answer(&generated, &snapshot.chunks, &[]);
             return Ok((generated, flagged, engine_label));
         }

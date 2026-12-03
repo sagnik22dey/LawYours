@@ -18,6 +18,7 @@ import {
   SubscriptionOverviewResponse,
   beginMobileGoogleAuth,
   completeMobileGoogleAuth,
+  getGuestTrial,
   getSubscriptionStatus,
   isTauriRuntime,
   openAuthUrlInBrowser,
@@ -78,6 +79,13 @@ export function EnginePrivacyView({
   async function refreshSubscription() {
     setLoadingSub(true);
     try {
+      if (!googleAuth?.connected && isTauriRuntime()) {
+        const guest = await getGuestTrial();
+        if (guest?.subscription) {
+          setSubOverview({ subscription: guest.subscription, available_plans: [] });
+          return;
+        }
+      }
       const data = await getSubscriptionStatus();
       setSubOverview(data);
       if (data.subscription.billing_cycle) {
@@ -97,11 +105,7 @@ export function EnginePrivacyView({
   }
 
   useEffect(() => {
-    if (googleAuth?.connected || !isTauriRuntime()) {
-      void refreshSubscription();
-    } else {
-      setSubOverview(null);
-    }
+    void refreshSubscription();
   }, [googleAuth?.connected, googleAuth?.email]);
 
   async function handleGoogleSignIn() {

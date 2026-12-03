@@ -10,6 +10,8 @@ import {
   FileText,
   FolderCheck,
   Hash,
+  History,
+  Lock,
   MessageCircle,
   Mic,
   MicOff,
@@ -26,6 +28,7 @@ import {
   CaseDraftRecord,
   CaseRecord,
   ConsentStatus,
+  DraftVersionRecord,
   GoogleAuthStatus,
   GrammarCheckResult,
   GrammarIssue,
@@ -39,7 +42,9 @@ import {
   getConsentStatus,
   getTemplate,
   isTauriRuntime,
+  listDraftVersions,
   listTemplates,
+  restoreDraftVersion,
   saveCaseDraft,
   reportTrialDraftCreated,
   saveDraftExportToVault,
@@ -56,6 +61,8 @@ interface DraftingStudioViewProps {
   drafts: CaseDraftRecord[];
   initialDraft: CaseDraftRecord | null;
   googleAuth: GoogleAuthStatus | null;
+  planTier?: string | null;
+  guestTrialActive?: boolean;
   onRefreshDrafts: () => Promise<void>;
   onRefreshDocuments: () => Promise<void>;
   onNavigatePrivacy: () => void;
@@ -76,6 +83,9 @@ const CATEGORY_LABELS: Record<string, string> = {
   contracts: "Contracts, Deeds & Wills",
   general: "General Chamber & Affidavits",
 };
+
+/** Templates a guest trial may use; every other template is locked behind a paid plan. */
+const TRIAL_TEMPLATE_IDS = ["bail_438", "affidavit"];
 
 function isPreviewCenteredHeader(line: string, idx: number): boolean {
   const upper = line.trim().toUpperCase();
@@ -182,6 +192,8 @@ export function DraftingStudioView({
   drafts,
   initialDraft,
   googleAuth,
+  planTier = null,
+  guestTrialActive = false,
   onRefreshDrafts,
   onRefreshDocuments,
   onNavigatePrivacy,
@@ -204,6 +216,9 @@ export function DraftingStudioView({
   const [driveBusy, setDriveBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [driveConsentGranted, setDriveConsentGranted] = useState<boolean | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versions, setVersions] = useState<DraftVersionRecord[]>([]);
+  const [versionsBusy, setVersionsBusy] = useState(false);
 
   const [activeDraftId, setActiveDraftId] = useState<number | null>(null);
   const [activeDraftSyncId, setActiveDraftSyncId] = useState<string | null>(null);
@@ -225,6 +240,8 @@ export function DraftingStudioView({
   const [grammarPanelOpen, setGrammarPanelOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"templates" | "fields" | "preview">("templates");
   const voiceSessionRef = useRef<VoiceSessionHandle | null>(null);
+
+  const isTrialPlan = guestTrialActive || !planTier || planTier.toLowerCase() === "trial";
 
   useEffect(() => {
     setActiveDraftId(null);
@@ -312,11 +329,14 @@ export function DraftingStudioView({
   function startNewDraft() {
     setActiveDraftId(null);
     setActiveDraftSyncId(null);
+    setPendingLoadDraft(null);
     setCustomBody(null);
     setPreviousBody(null);
     setGrammarResult(null);
     setGrammarPanelOpen(false);
     setSelectedLineNumber(null);
+    setMatchedFields([]);
+    setValues({});
     setDraftTitle(detail?.title ?? "New Legal Draft");
     setDraftStatus("draft");
     setHighlightMode(true);
@@ -406,7 +426,10 @@ export function DraftingStudioView({
     }
     try {
       const res = await reportTrialDraftCreated();
-      return res.counted ? null : null;
+      if (res.counted) {
+        return null;
+      }
+      return "7-day trial draft creation limit reached. Sign in and apply for a plan to keep drafting.";
     } catch (err) {
       return String(err);
     }
@@ -596,6 +619,54 @@ export function DraftingStudioView({
     onNotify("Reverted last edit.");
   }
 
+  async function toggleVersionsPanel() {
+    if (versionsOpen) {
+      setVersionsOpen(false);
+      return;
+    }
+    if (activeDraftId === null || !isTauriRuntime()) {
+      onNotify("Save this draft to the case first to keep version history.");
+      return;
+    }
+    setVersionsBusy(true);
+    try {
+      const rows = await listDraftVersions(activeDraftId);
+      setVersions(rows);
+      setVersionsOpen(true);
+    } catch (err) {
+      onNotify(`Could not load version history: ${String(err)}`);
+    } finally {
+      setVersionsBusy(false);
+    }
+  }
+
+  async function handleRestoreVersion(versionId: number) {
+    setVersionsBusy(true);
+    try {
+      const restored = await restoreDraftVersion(versionId);
+      if (!restored) {
+        onNotify("That version is no longer available.");
+        return;
+      }
+      setActiveDraftId(restored.id);
+      setActiveDraftSyncId(restored.sync_id);
+      setDraftTitle(restored.title);
+      setDraftStatus((restored.status as "draft" | "finalized" | "filed") || "draft");
+      setCustomBody(restored.content);
+      setPreviousBody(null);
+      setGrammarResult(null);
+      setGrammarPanelOpen(false);
+      setHighlightMode(true);
+      setVersions(await listDraftVersions(restored.id));
+      await onRefreshDrafts();
+      onNotify(`Restored version v${restored.version - 1}. A snapshot of your previous copy was kept.`);
+    } catch (err) {
+      onNotify(`Restore failed: ${String(err)}`);
+    } finally {
+      setVersionsBusy(false);
+    }
+  }
+
   function stripLineEditPrefix(text: string): string {
     let out = text;
     for (let i = 0; i < 8; i += 1) {
@@ -759,8 +830,63 @@ export function DraftingStudioView({
                 <FilePlus2 size={14} />
                 <span>New Draft</span>
               </button>
+              <button
+                type="button"
+                className={`btn ${versionsOpen ? "btn-primary" : "btn-ghost"}`}
+                onClick={() => void toggleVersionsPanel()}
+                disabled={versionsBusy || !activeCase || !isTauriRuntime()}
+                title="View and restore previous saved copies of this draft"
+              >
+                <History size={14} />
+                <span>{versionsBusy ? "Loading..." : "History"}</span>
+              </button>
             </div>
           </div>
+
+          {versionsOpen && (
+            <div className="draft-versions-panel">
+              <div className="draft-versions-head">
+                <span>Saved Versions</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ padding: "3px" }}
+                  onClick={() => setVersionsOpen(false)}
+                  aria-label="Close version history"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {versions.length === 0 ? (
+                <div className="draft-versions-empty">
+                  No earlier copies yet. Each save keeps the previous copy here for rollback.
+                </div>
+              ) : (
+                versions.map((v) => (
+                  <div key={v.id} className="draft-version-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="draft-version-title">
+                        v{v.version} · {v.title}
+                      </div>
+                      <div className="draft-version-meta">
+                        {v.status} · {v.created_at} · {v.content.length} chars
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: "11.5px", padding: "4px 9px" }}
+                      onClick={() => void handleRestoreVersion(v.id)}
+                      disabled={versionsBusy}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Restore</span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
 
           {drafts.length > 0 && (
             <div className="filter-pills-row" style={{ margin: 0 }}>
@@ -856,11 +982,20 @@ export function DraftingStudioView({
               </div>
               {items.map((tpl) => {
                 const active = tpl.id === selectedId;
+                const locked = isTrialPlan && !TRIAL_TEMPLATE_IDS.includes(tpl.id);
                 return (
                   <button
                     key={tpl.id}
                     type="button"
-                    onClick={() => setSelectedId(tpl.id)}
+                    onClick={() => {
+                      if (locked) {
+                        onNotify("Sign in and apply for a plan to use this template.");
+                        return;
+                      }
+                      setSelectedId(tpl.id);
+                    }}
+                    aria-disabled={locked}
+                    title={locked ? "Sign in and apply for a plan to keep using" : tpl.title}
                     style={{
                       textAlign: "left",
                       padding: "9px 10px",
@@ -869,17 +1004,23 @@ export function DraftingStudioView({
                       borderColor: active ? "var(--gold)" : "transparent",
                       borderLeftWidth: active ? "3px" : "1px",
                       background: active ? "#fbf6e9" : "transparent",
-                      color: active ? "var(--navy)" : "var(--ink)",
+                      color: locked ? "var(--ink-subtle)" : active ? "var(--navy)" : "var(--ink)",
                       fontWeight: active ? 600 : 500,
                       fontSize: "13px",
-                      cursor: "pointer",
+                      cursor: locked ? "not-allowed" : "pointer",
+                      opacity: locked ? 0.6 : 1,
                       display: "flex",
                       alignItems: "center",
                       gap: "8px",
                     }}
                   >
-                    <FileText size={14} color={active ? "var(--gold-dark)" : "var(--ink-subtle)"} style={{ flexShrink: 0 }} />
-                    <span>{tpl.title}</span>
+                    <FileText
+                      size={14}
+                      color={active ? "var(--gold-dark)" : "var(--ink-subtle)"}
+                      style={{ flexShrink: 0 }}
+                    />
+                    <span style={{ flex: 1, minWidth: 0 }}>{tpl.title}</span>
+                    {locked && <Lock size={12} color="var(--ink-subtle)" style={{ flexShrink: 0 }} />}
                   </button>
                 );
               })}

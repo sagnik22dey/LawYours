@@ -35,6 +35,7 @@ import {
   RankedPrecedentHit,
   ResearchWindowMode,
   SearchHit,
+  SearchOutcome,
   SearchScope,
   deleteCaseArgument,
   deleteCasePrecedent,
@@ -44,10 +45,12 @@ import {
   isTauriRuntime,
   listCaseArguments,
   listCasePrecedents,
+  listChatMessages,
   openLegalSearchWindow,
   pinCasePrecedent,
   queryCrag,
   saveCaseArgument,
+  saveChatMessage,
   searchBareActs,
   webSearch,
 } from "../lib/tauri";
@@ -227,6 +230,83 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }, [activeCase?.id]);
 
   useEffect(() => {
+    if (!activeCase?.id || !isTauriRuntime()) {
+      return;
+    }
+    listChatMessages(activeCase.id, "argument")
+      .then((rows) => {
+        if (rows.length === 0) {
+          return;
+        }
+        setChatMessages(
+          rows.map((r) => {
+            let crag: CragResult | undefined;
+            if (r.payload_json && r.payload_json.trim() !== "{}") {
+              try {
+                crag = JSON.parse(r.payload_json) as CragResult;
+              } catch {
+                crag = undefined;
+              }
+            }
+            return {
+              id: r.sync_id,
+              role: r.role === "user" ? "user" : "assistant",
+              content: r.content,
+              prompt: r.prompt || undefined,
+              crag,
+              error: r.error ?? undefined,
+            };
+          }),
+        );
+      })
+      .catch(() => undefined);
+  }, [activeCase?.id]);
+
+  useEffect(() => {
+    if (!activeCase?.id || !isTauriRuntime()) {
+      setWebHits([]);
+      setWebBackend(null);
+      return;
+    }
+    listChatMessages(activeCase.id, "case_law")
+      .then((rows) => {
+        const lastAssistant = [...rows].reverse().find((r) => r.role === "assistant");
+        if (!lastAssistant) {
+          setWebHits([]);
+          setWebBackend(null);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(lastAssistant.payload_json || "{}") as SearchOutcome;
+          if (Array.isArray(parsed.hits)) {
+            setWebHits(
+              parsed.hits.map((h) => ({
+                title: h.title,
+                url: h.url,
+                snippet: h.snippet,
+                court_level: h.title.toLowerCase().includes("supreme")
+                  ? "Supreme Court of India"
+                  : h.title.toLowerCase().includes("high court")
+                    ? "High Court"
+                    : "Indian Case Law",
+                judgment_year: "",
+                citation: "",
+                ratio_excerpt: h.snippet,
+                relevance_score: 0,
+                matched_terms: [],
+                fetch_status: "snippet_only",
+              })),
+            );
+          }
+          setWebBackend(parsed.backend ?? lastAssistant.engine_label ?? null);
+        } catch {
+          setWebHits([]);
+        }
+      })
+      .catch(() => undefined);
+  }, [activeCase?.id]);
+
+  useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, cragBusy]);
 
@@ -248,6 +328,15 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
     };
     setChatMessages((prev) => [...prev, userMsg]);
     setCragQuery("");
+    if (activeCase?.id && isTauriRuntime()) {
+      void saveChatMessage({
+        sync_id: userMsg.id,
+        case_id: activeCase.id,
+        surface: "argument",
+        role: "user",
+        content: prompt,
+      }).catch(() => undefined);
+    }
 
     if (!isTauriRuntime()) {
       setChatMessages((prev) => [
@@ -281,6 +370,17 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           crag: res,
         },
       ]);
+      if (activeCase?.id && isTauriRuntime()) {
+        void saveChatMessage({
+          case_id: activeCase.id,
+          surface: "argument",
+          role: "assistant",
+          content: res.answer,
+          prompt,
+          engine_label: res.engine_label ?? "",
+          payload_json: JSON.stringify(res),
+        }).catch(() => undefined);
+      }
       if (res.web_precedents.length > 0) {
         setWebHits(
           res.web_precedents.map((h) => ({
@@ -480,6 +580,31 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           fetch_status: "snippet_only",
         })),
       );
+      if (activeCase?.id && isTauriRuntime()) {
+        const summary =
+          res.hits.length > 0
+            ? res.hits
+                .slice(0, 8)
+                .map((h, i) => `${i + 1}. ${h.title} — ${h.url}`)
+                .join("\n")
+            : "No case law results were returned for this query.";
+        void saveChatMessage({
+          case_id: activeCase.id,
+          surface: "case_law",
+          role: "user",
+          content: combinedQuery,
+          prompt: combinedQuery,
+        }).catch(() => undefined);
+        void saveChatMessage({
+          case_id: activeCase.id,
+          surface: "case_law",
+          role: "assistant",
+          content: summary,
+          prompt: combinedQuery,
+          engine_label: res.backend ?? "",
+          payload_json: JSON.stringify(res),
+        }).catch(() => undefined);
+      }
     } catch (err) {
       setWebError(String(err));
       setWebBackend(null);

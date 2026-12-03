@@ -414,6 +414,37 @@ CREATE TABLE IF NOT EXISTS case_briefs (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS case_chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_id TEXT NOT NULL UNIQUE,
+    case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+    surface TEXT NOT NULL DEFAULT 'argument',
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    engine_label TEXT NOT NULL DEFAULT '',
+    error TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by_device TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS case_draft_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES case_drafts(id) ON DELETE CASCADE,
+    case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    field_values_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by_device TEXT NOT NULL DEFAULT '',
+    UNIQUE(draft_id, version)
+);
+
 CREATE TABLE IF NOT EXISTS data_consent (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     purpose TEXT NOT NULL DEFAULT 'drive_backup',
@@ -696,20 +727,81 @@ pub fn list_deleted_cases(conn: &Connection) -> Result<Vec<CaseRecord>, LedgerEr
 }
 
 /// Soft-deletes a case (recycle bin); documents are hidden via the case join.
+/// Events are soft-deleted too so their Google Calendar entries are removed on next sync.
 pub fn delete_case(conn: &Connection, case_id: i64) -> Result<(), LedgerError> {
     let device_id = get_or_create_device_id(conn)?;
     conn.execute(
         "UPDATE cases SET deleted_at = datetime('now'), updated_at = datetime('now'), revision = revision + 1, updated_by_device = ?2 WHERE id = ?1 AND deleted_at IS NULL",
         params![case_id, device_id],
     )?;
+    conn.execute(
+        "UPDATE case_events
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), version = version + 1, updated_by_device = ?2
+         WHERE case_id = ?1 AND deleted_at IS NULL",
+        params![case_id, device_id],
+    )?;
+    conn.execute(
+        "UPDATE case_drafts
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), version = version + 1, updated_by_device = ?2
+         WHERE case_id = ?1 AND deleted_at IS NULL",
+        params![case_id, device_id],
+    )?;
+    conn.execute(
+        "UPDATE case_arguments
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), version = version + 1
+         WHERE case_id = ?1 AND deleted_at IS NULL",
+        params![case_id],
+    )?;
+    conn.execute(
+        "UPDATE case_precedents
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), version = version + 1
+         WHERE case_id = ?1 AND deleted_at IS NULL",
+        params![case_id],
+    )?;
+    conn.execute(
+        "UPDATE case_chat_messages
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), updated_by_device = ?2
+         WHERE case_id = ?1 AND deleted_at IS NULL",
+        params![case_id, device_id],
+    )?;
     Ok(())
 }
 
-/// Restores a soft-deleted case from the recycle bin.
+/// Restores a soft-deleted case from the recycle bin, including its events and drafts.
 pub fn restore_case(conn: &Connection, case_id: i64) -> Result<(), LedgerError> {
     let device_id = get_or_create_device_id(conn)?;
     conn.execute(
         "UPDATE cases SET deleted_at = NULL, updated_at = datetime('now'), revision = revision + 1, updated_by_device = ?2 WHERE id = ?1",
+        params![case_id, device_id],
+    )?;
+    conn.execute(
+        "UPDATE case_events
+         SET deleted_at = NULL, updated_at = datetime('now'), version = version + 1, updated_by_device = ?2
+         WHERE case_id = ?1",
+        params![case_id, device_id],
+    )?;
+    conn.execute(
+        "UPDATE case_drafts
+         SET deleted_at = NULL, updated_at = datetime('now'), version = version + 1, updated_by_device = ?2
+         WHERE case_id = ?1",
+        params![case_id, device_id],
+    )?;
+    conn.execute(
+        "UPDATE case_arguments
+         SET deleted_at = NULL, updated_at = datetime('now'), version = version + 1
+         WHERE case_id = ?1",
+        params![case_id],
+    )?;
+    conn.execute(
+        "UPDATE case_precedents
+         SET deleted_at = NULL, updated_at = datetime('now'), version = version + 1
+         WHERE case_id = ?1",
+        params![case_id],
+    )?;
+    conn.execute(
+        "UPDATE case_chat_messages
+         SET deleted_at = NULL, updated_at = datetime('now'), updated_by_device = ?2
+         WHERE case_id = ?1",
         params![case_id, device_id],
     )?;
     Ok(())
@@ -1085,6 +1177,7 @@ pub fn save_case_draft(conn: &Connection, input: &SaveDraftInput) -> Result<Case
     };
 
     if let Some(id) = existing_id {
+        snapshot_draft_version(conn, id)?;
         conn.execute(
             "UPDATE case_drafts
              SET template_id = ?2, title = ?3, content = ?4, field_values_json = ?5,
@@ -1156,7 +1249,7 @@ pub fn get_case_draft(conn: &Connection, draft_id: i64) -> Result<Option<CaseDra
                 status, version, conflict_of, exported_vault_path, created_at, updated_at,
                 updated_by_device, deleted_at
          FROM case_drafts
-         WHERE id = ?1",
+         WHERE id = ?1 AND deleted_at IS NULL",
     )?;
     let mut rows = stmt.query_map(params![draft_id], map_draft_row)?;
     match rows.next() {
@@ -1797,4 +1890,391 @@ pub fn delete_case_argument(conn: &Connection, argument_id: i64) -> Result<(), L
         params![argument_id],
     )?;
     Ok(())
+}
+
+/// Copies the current draft state into the version history before it is overwritten.
+pub fn snapshot_draft_version(conn: &Connection, draft_id: i64) -> Result<(), LedgerError> {
+    let device_id = get_or_create_device_id(conn)?;
+    let current = get_case_draft(conn, draft_id)?;
+    let Some(dr) = current else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT INTO case_draft_versions(
+            draft_id, case_id, version, title, content, field_values_json, status,
+            created_at, updated_by_device
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'), ?8)
+         ON CONFLICT(draft_id, version) DO UPDATE SET
+           title = excluded.title,
+           content = excluded.content,
+           field_values_json = excluded.field_values_json,
+           status = excluded.status",
+        params![
+            dr.id,
+            dr.case_id,
+            dr.version,
+            dr.title,
+            dr.content,
+            dr.field_values_json,
+            dr.status,
+            device_id
+        ],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DraftVersionRecord {
+    pub id: i64,
+    pub draft_id: i64,
+    pub case_id: i64,
+    pub version: i64,
+    pub title: String,
+    pub content: String,
+    pub field_values_json: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_by_device: String,
+}
+
+fn map_draft_version_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DraftVersionRecord> {
+    Ok(DraftVersionRecord {
+        id: r.get(0)?,
+        draft_id: r.get(1)?,
+        case_id: r.get(2)?,
+        version: r.get(3)?,
+        title: r.get(4)?,
+        content: r.get(5)?,
+        field_values_json: r.get(6)?,
+        status: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_by_device: r.get(9)?,
+    })
+}
+
+/// Lists every saved version of a draft, newest first, for rollback.
+pub fn list_draft_versions(conn: &Connection, draft_id: i64) -> Result<Vec<DraftVersionRecord>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, draft_id, case_id, version, title, content, field_values_json,
+                status, created_at, updated_by_device
+         FROM case_draft_versions
+         WHERE draft_id = ?1
+         ORDER BY version DESC, id DESC",
+    )?;
+    let rows = stmt
+        .query_map(params![draft_id], map_draft_version_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Restores a draft to a stored version, snapshotting the current state first.
+pub fn restore_draft_version(conn: &Connection, version_id: i64) -> Result<Option<CaseDraftRecord>, LedgerError> {
+    let version = conn
+        .query_row(
+            "SELECT id, draft_id, case_id, version, title, content, field_values_json,
+                    status, created_at, updated_by_device
+             FROM case_draft_versions WHERE id = ?1",
+            params![version_id],
+            map_draft_version_row,
+        )
+        .ok();
+    let Some(v) = version else {
+        return Ok(None);
+    };
+    snapshot_draft_version(conn, v.draft_id)?;
+    let device_id = get_or_create_device_id(conn)?;
+    conn.execute(
+        "UPDATE case_drafts
+         SET title = ?2, content = ?3, field_values_json = ?4, status = ?5,
+             version = version + 1, updated_at = datetime('now'), updated_by_device = ?6,
+             deleted_at = NULL
+         WHERE id = ?1",
+        params![v.draft_id, v.title, v.content, v.field_values_json, v.status, device_id],
+    )?;
+    get_case_draft(conn, v.draft_id)
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CaseChatMessageRecord {
+    pub id: i64,
+    pub sync_id: String,
+    pub case_id: i64,
+    pub surface: String,
+    pub role: String,
+    pub content: String,
+    pub prompt: String,
+    pub engine_label: String,
+    pub error: Option<String>,
+    pub payload_json: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub updated_by_device: String,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct SaveChatMessageInput {
+    pub sync_id: Option<String>,
+    pub case_id: i64,
+    pub surface: String,
+    pub role: String,
+    pub content: String,
+    pub prompt: Option<String>,
+    pub engine_label: Option<String>,
+    pub error: Option<String>,
+    pub payload_json: Option<String>,
+}
+
+fn map_chat_message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CaseChatMessageRecord> {
+    Ok(CaseChatMessageRecord {
+        id: r.get(0)?,
+        sync_id: r.get(1)?,
+        case_id: r.get(2)?,
+        surface: r.get(3)?,
+        role: r.get(4)?,
+        content: r.get(5)?,
+        prompt: r.get(6)?,
+        engine_label: r.get(7)?,
+        error: r.get(8)?,
+        payload_json: r.get(9)?,
+        created_at: r.get(10)?,
+        updated_at: r.get(11)?,
+        updated_by_device: r.get(12)?,
+        deleted_at: r.get(13)?,
+    })
+}
+
+/// Persists one chat turn for a case and surface (argument or case-law search).
+pub fn save_chat_message(conn: &Connection, input: &SaveChatMessageInput) -> Result<CaseChatMessageRecord, LedgerError> {
+    let device_id = get_or_create_device_id(conn)?;
+    let sync_id = input
+        .sync_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    conn.execute(
+        "INSERT INTO case_chat_messages(
+            sync_id, case_id, surface, role, content, prompt, engine_label, error,
+            payload_json, updated_at, updated_by_device
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'), ?10)
+         ON CONFLICT(sync_id) DO UPDATE SET
+           content = excluded.content,
+           prompt = excluded.prompt,
+           engine_label = excluded.engine_label,
+           error = excluded.error,
+           payload_json = excluded.payload_json,
+           updated_at = datetime('now'),
+           updated_by_device = excluded.updated_by_device,
+           deleted_at = NULL",
+        params![
+            sync_id,
+            input.case_id,
+            input.surface.trim(),
+            input.role.trim(),
+            input.content,
+            input.prompt.as_deref().unwrap_or(""),
+            input.engine_label.as_deref().unwrap_or(""),
+            input.error,
+            input.payload_json.as_deref().unwrap_or("{}"),
+            device_id
+        ],
+    )?;
+    let rec = conn.query_row(
+        "SELECT id, sync_id, case_id, surface, role, content, prompt, engine_label,
+                error, payload_json, created_at, updated_at, updated_by_device, deleted_at
+         FROM case_chat_messages WHERE sync_id = ?1",
+        params![sync_id],
+        map_chat_message_row,
+    )?;
+    Ok(rec)
+}
+
+/// Lists a case's chat history for one surface in chronological order.
+pub fn list_chat_messages(
+    conn: &Connection,
+    case_id: i64,
+    surface: &str,
+) -> Result<Vec<CaseChatMessageRecord>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, sync_id, case_id, surface, role, content, prompt, engine_label,
+                error, payload_json, created_at, updated_at, updated_by_device, deleted_at
+         FROM case_chat_messages
+         WHERE case_id = ?1 AND surface = ?2 AND deleted_at IS NULL
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt
+        .query_map(params![case_id, surface], map_chat_message_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Soft-deletes every chat turn for a case and surface.
+pub fn clear_chat_messages(conn: &Connection, case_id: i64, surface: &str) -> Result<(), LedgerError> {
+    let device_id = get_or_create_device_id(conn)?;
+    conn.execute(
+        "UPDATE case_chat_messages
+         SET deleted_at = datetime('now'), updated_at = datetime('now'), updated_by_device = ?3
+         WHERE case_id = ?1 AND surface = ?2 AND deleted_at IS NULL",
+        params![case_id, surface, device_id],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_conn(tag: &str) -> (Connection, std::path::PathBuf) {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lawyours_{}_{}_{}",
+            tag,
+            std::process::id(),
+            nonce
+        ));
+        let db_path = dir.join("test.sqlite");
+        let conn = open(&db_path).unwrap();
+        (conn, dir)
+    }
+
+    #[test]
+    fn draft_save_keeps_previous_copy_and_restores_it() {
+        let (conn, dir) = temp_conn("draftver");
+        let case = create_case(&conn, "Versioned Matter", "").unwrap();
+
+        let v1 = save_case_draft(
+            &conn,
+            &SaveDraftInput {
+                id: None,
+                sync_id: None,
+                case_id: case.id,
+                template_id: "bail_438".into(),
+                title: "Bail Draft".into(),
+                content: "FIRST COPY".into(),
+                field_values_json: "{\"a\":\"1\"}".into(),
+                status: None,
+                exported_vault_path: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(v1.version, 1);
+
+        let v2 = save_case_draft(
+            &conn,
+            &SaveDraftInput {
+                id: Some(v1.id),
+                sync_id: None,
+                case_id: case.id,
+                template_id: "bail_438".into(),
+                title: "Bail Draft".into(),
+                content: "SECOND COPY".into(),
+                field_values_json: "{\"a\":\"2\"}".into(),
+                status: None,
+                exported_vault_path: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(v2.version, 2);
+        assert_eq!(v2.content, "SECOND COPY");
+
+        let versions = list_draft_versions(&conn, v1.id).unwrap();
+        assert_eq!(versions.len(), 1, "one snapshot of the previous copy");
+        assert_eq!(versions[0].content, "FIRST COPY");
+        assert_eq!(versions[0].version, 1);
+
+        let restored = restore_draft_version(&conn, versions[0].id).unwrap().unwrap();
+        assert_eq!(restored.content, "FIRST COPY");
+        assert_eq!(restored.version, 3);
+
+        let after = list_draft_versions(&conn, v1.id).unwrap();
+        assert_eq!(after.len(), 2, "restore snapshots the copy it replaced");
+        assert!(after.iter().any(|v| v.content == "SECOND COPY"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chat_history_round_trips_per_surface() {
+        let (conn, dir) = temp_conn("chathist");
+        let case = create_case(&conn, "Chat Matter", "").unwrap();
+
+        save_chat_message(
+            &conn,
+            &SaveChatMessageInput {
+                sync_id: None,
+                case_id: case.id,
+                surface: "argument".into(),
+                role: "user".into(),
+                content: "Section 138 query".into(),
+                prompt: Some("Section 138 query".into()),
+                engine_label: None,
+                error: None,
+                payload_json: None,
+            },
+        )
+        .unwrap();
+        save_chat_message(
+            &conn,
+            &SaveChatMessageInput {
+                sync_id: None,
+                case_id: case.id,
+                surface: "case_law".into(),
+                role: "user".into(),
+                content: "bail precedent".into(),
+                prompt: Some("bail precedent".into()),
+                engine_label: None,
+                error: None,
+                payload_json: None,
+            },
+        )
+        .unwrap();
+
+        let argument = list_chat_messages(&conn, case.id, "argument").unwrap();
+        let case_law = list_chat_messages(&conn, case.id, "case_law").unwrap();
+        assert_eq!(argument.len(), 1);
+        assert_eq!(case_law.len(), 1);
+        assert_eq!(argument[0].content, "Section 138 query");
+        assert_eq!(case_law[0].content, "bail precedent");
+
+        clear_chat_messages(&conn, case.id, "argument").unwrap();
+        assert!(list_chat_messages(&conn, case.id, "argument").unwrap().is_empty());
+        assert_eq!(list_chat_messages(&conn, case.id, "case_law").unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_case_cascades_to_events_and_drafts() {
+        let (conn, dir) = temp_conn("cascade");
+        let case = create_case(&conn, "Cascade Matter", "").unwrap();
+        let draft = save_case_draft(
+            &conn,
+            &SaveDraftInput {
+                id: None,
+                sync_id: None,
+                case_id: case.id,
+                template_id: "affidavit".into(),
+                title: "Affidavit".into(),
+                content: "BODY".into(),
+                field_values_json: "{}".into(),
+                status: None,
+                exported_vault_path: None,
+            },
+        )
+        .unwrap();
+
+        delete_case(&conn, case.id).unwrap();
+        assert!(list_case_drafts(&conn, case.id).unwrap().is_empty());
+        assert!(get_case_draft(&conn, draft.id).unwrap().is_none());
+
+        restore_case(&conn, case.id).unwrap();
+        assert_eq!(list_case_drafts(&conn, case.id).unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

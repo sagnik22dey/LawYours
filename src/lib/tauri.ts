@@ -396,6 +396,48 @@ export interface CaseArgumentRecord {
   deleted_at: string | null;
 }
 
+export interface DraftVersionRecord {
+  id: number;
+  draft_id: number;
+  case_id: number;
+  version: number;
+  title: string;
+  content: string;
+  field_values_json: string;
+  status: string;
+  created_at: string;
+  updated_by_device: string;
+}
+
+export interface CaseChatMessageRecord {
+  id: number;
+  sync_id: string;
+  case_id: number;
+  surface: string;
+  role: string;
+  content: string;
+  prompt: string;
+  engine_label: string;
+  error: string | null;
+  payload_json: string;
+  created_at: string;
+  updated_at: string;
+  updated_by_device: string;
+  deleted_at: string | null;
+}
+
+export interface SaveChatMessageInput {
+  sync_id?: string | null;
+  case_id: number;
+  surface: string;
+  role: string;
+  content: string;
+  prompt?: string | null;
+  engine_label?: string | null;
+  error?: string | null;
+  payload_json?: string | null;
+}
+
 export interface SaveArgumentInput {
   id?: number | null;
   sync_id?: string | null;
@@ -1469,6 +1511,58 @@ export async function listCaseArguments(caseId: number): Promise<CaseArgumentRec
  */
 export async function saveCaseArgument(input: SaveArgumentInput): Promise<CaseArgumentRecord> {
   return callTauri<CaseArgumentRecord>("save_case_argument", { input });
+}
+
+/**
+ * Lists every saved version of a draft, newest first, for rollback.
+ */
+export async function listDraftVersions(draftId: number): Promise<DraftVersionRecord[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return callTauri<DraftVersionRecord[]>("list_draft_versions_cmd", { draftId });
+}
+
+/**
+ * Restores a draft to a stored version, snapshotting the current state first.
+ */
+export async function restoreDraftVersion(versionId: number): Promise<CaseDraftRecord | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return callTauri<CaseDraftRecord | null>("restore_draft_version_cmd", { versionId });
+}
+
+/**
+ * Lists a case's persisted chat history for one surface in chronological order.
+ */
+export async function listChatMessages(
+  caseId: number,
+  surface: string,
+): Promise<CaseChatMessageRecord[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return callTauri<CaseChatMessageRecord[]>("list_chat_messages_cmd", { caseId, surface }).catch(
+    () => [],
+  );
+}
+
+/**
+ * Persists one chat turn for a case and surface.
+ */
+export async function saveChatMessage(input: SaveChatMessageInput): Promise<CaseChatMessageRecord> {
+  return callTauri<CaseChatMessageRecord>("save_chat_message_cmd", { input });
+}
+
+/**
+ * Soft-deletes every chat turn for a case and surface.
+ */
+export async function clearChatMessages(caseId: number, surface: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  return callTauri<void>("clear_chat_messages_cmd", { caseId, surface });
 }
 
 /**

@@ -44,7 +44,9 @@ import {
   getSyncSettings,
   getSubscriptionStatus,
   isTauriRuntime,
+  beginMobileGoogleAuth,
   clearGuestTrial,
+  openAuthUrlInBrowser,
   reportTrialBriefBuilt,
   signInGoogleDesktop,
   startGuestTrial,
@@ -223,8 +225,12 @@ export function App() {
         return;
       }
       completeMobileGoogleAuth(detail)
-        .then((status) => {
-          refreshSyncState();
+        .then(async (status) => {
+          await clearGuestTrial().catch(() => undefined);
+          setGuestToken(null);
+          setGoogleAuth(status);
+          setLoginError(null);
+          await refreshSyncState();
           notify(`Connected Google account: ${status.email || "Signed in"}`);
         })
         .catch((err) => notify(`Google sign-in failed: ${String(err)}`));
@@ -267,6 +273,13 @@ export function App() {
     setLoginBusy(true);
     setLoginError(null);
     try {
+      const current = await getGoogleAuthStatus().catch(() => null);
+      if (current?.is_android) {
+        const start = await beginMobileGoogleAuth();
+        openAuthUrlInBrowser(start.auth_url);
+        notify("Complete Google Sign-In in the browser; you will be returned to LawYours.");
+        return;
+      }
       const status = await signInGoogleDesktop();
       if (status?.connected) {
         await clearGuestTrial();
@@ -497,6 +510,7 @@ export function App() {
         onSelectCase={setActiveCaseId}
         onOpenNewCase={() => setNewCaseOpen(true)}
         googleAuth={googleAuth}
+        guestTrialActive={Boolean(guestToken)}
         onRenameCase={handleRenameCase}
         onDeleteCase={handleDeleteCase}
         deletedCases={deletedCases}
@@ -604,6 +618,8 @@ export function App() {
               drafts={drafts}
               initialDraft={draftToOpen}
               googleAuth={googleAuth}
+              planTier={planTier}
+              guestTrialActive={Boolean(guestToken)}
               onRefreshDrafts={async () => {
                 await Promise.all([refreshCases(), refreshCaseData(activeCaseId)]);
               }}

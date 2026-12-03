@@ -11,6 +11,7 @@ interface SidebarProps {
   onSelectCase: (caseId: number) => void;
   onOpenNewCase: () => void;
   googleAuth: GoogleAuthStatus | null;
+  guestTrialActive?: boolean;
   planTier?: string | null;
   onRenameCase: (caseId: number, name: string) => Promise<void>;
   onDeleteCase: (caseId: number) => Promise<void>;
@@ -42,6 +43,7 @@ export function Sidebar({
   onSelectCase,
   onOpenNewCase,
   googleAuth,
+  guestTrialActive = false,
   onRenameCase,
   onDeleteCase,
   deletedCases,
@@ -302,15 +304,17 @@ export function Sidebar({
                 {subPlanName ?? "LawYours Cloud"}
               </span>
               <span
-                className={googleAuth?.connected ? "engine-status-ready" : "engine-status-idle"}
+                className={googleAuth?.connected || guestTrialActive ? "engine-status-ready" : "engine-status-idle"}
               >
-                {googleAuth?.connected ? "Signed In" : "Sign In Needed"}
+                {googleAuth?.connected ? "Signed In" : guestTrialActive ? "Guest Trial" : "Sign In Needed"}
               </span>
             </div>
             <div style={{ fontSize: "11.5px", color: "rgba(243,240,234,0.82)", wordBreak: "break-all" }}>
               {googleAuth?.connected
                 ? googleAuth.email || "Google Chambers Account"
-                : "Sign in via Plan & AI Access"}
+                : guestTrialActive
+                  ? "7-day trial · apply for a plan"
+                  : "Sign in via Plan & AI Access"}
             </div>
           </div>
 
