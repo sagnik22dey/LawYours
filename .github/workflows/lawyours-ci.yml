@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: lawyours-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   review:
@@ -41,11 +41,16 @@ jobs:
           fi
       - name: Audit native frontend dependencies
         if: always()
-        run: npm audit --package-lock-only --audit-level=high
+        shell: bash
+        run: |
+          mkdir -p ci-audit
+          npm audit --package-lock-only --audit-level=high --json > ci-audit/native-npm.json
       - name: Audit web dependencies
         if: always()
-        working-directory: web
-        run: npm audit --package-lock-only --audit-level=high
+        shell: bash
+        run: |
+          mkdir -p ci-audit
+          npm audit --prefix web --package-lock-only --audit-level=high --json > ci-audit/web-npm.json
       - name: Rust formatting review (advisory for existing code)
         if: always()
         continue-on-error: true
@@ -53,13 +58,22 @@ jobs:
       - name: Rust dependency security audit
         if: always()
         run: |
+          mkdir -p ci-audit
           cargo install cargo-audit --locked --version 0.22.0
-          cargo audit --file src-tauri/Cargo.lock
+          cargo audit --file src-tauri/Cargo.lock --json > ci-audit/rust.json
+      - name: Upload dependency audit details
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit-reports
+          path: ci-audit/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Review summary
         if: always()
         run: |
           echo "### Automated review" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the whitespace check, npm and Rust dependency audit logs, and Rust formatting findings above. TypeScript compilation and Clippy diagnostics are covered by the build jobs." >> "$GITHUB_STEP_SUMMARY"
+          echo "Review the whitespace check, npm and Rust dependency audit logs, and Rust formatting findings above. TypeScript compilation and Clippy diagnostics are covered by independent jobs. Download dependency-audit-reports for JSON details." >> "$GITHUB_STEP_SUMMARY"
 
   frontend:
     name: Frontend builds and responsive UI tests
@@ -103,15 +117,11 @@ jobs:
           node-version: '22'
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
       - run: npm ci
       - run: npm run build
-      - name: Rust static analysis (Clippy)
-        run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri -- build
       - uses: actions/upload-artifact@v4
@@ -122,6 +132,42 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+          retention-days: 14
+
+  clippy:
+    name: Rust static analysis (independent)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: clippy
+      - run: npm ci
+      - run: npm run build
+      - name: Run Clippy and retain diagnostics
+        shell: pwsh
+        run: |
+          cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml --message-format=json 1> clippy-diagnostics.jsonl 2> clippy-stderr.txt
+          $code = $LASTEXITCODE
+          Get-Content clippy-stderr.txt
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clippy-diagnostics
+          path: |
+            clippy-diagnostics.jsonl
+            clippy-stderr.txt
+          if-no-files-found: warn
           retention-days: 14
 
   android:
@@ -146,6 +192,7 @@ jobs:
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then sdkmanager="$(command -v sdkmanager)"; fi
           test -x "$sdkmanager"
           "$sdkmanager" --sdk_root="$sdk_root" --version
           "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-36" "build-tools;36.0.0" "ndk;$ANDROID_NDK_VERSION"
@@ -176,7 +223,18 @@ jobs:
           workspaces: src-tauri -> target
           key: android-arm64
       - run: npm ci
-      - run: npm run tauri -- android build --debug --apk --target aarch64
+      - name: Build ARM64 debug APK
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run tauri -- android build --debug --apk --target aarch64 2>&1 | tee android-build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-build-log
+          path: android-build.log
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
