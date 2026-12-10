@@ -119,7 +119,7 @@ export function LandingPage({ onNotify }: LandingPageProps) {
             </div>
           </div>
 
-          <div className="card" style={{ background: "rgba(255,255,255,0.06)", borderColor: "rgba(201,162,77,0.35)", color: "#ffffff" }}>
+          <div className="card landing-feature-glass">
             <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span className="badge badge-gold">Turnkey Firm Deployment</span>

@@ -755,7 +755,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }
 
   return (
-    <div className="prep-root">
+    <div className="prep-root research-workspace">
       <div className="mobile-segmented-tabs" role="tablist" aria-label="Argument Prep sections">
         <button
           type="button"
@@ -841,8 +841,8 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
                       maxWidth: msg.role === "user" ? "85%" : "100%",
                       width: msg.role === "assistant" ? "100%" : undefined,
-                      background: msg.role === "user" ? "var(--navy)" : "#ffffff",
-                      color: msg.role === "user" ? "#f8f6f0" : "var(--ink)",
+                      background: msg.role === "user" ? "var(--accent)" : "var(--bg-vellum)",
+                      color: msg.role === "user" ? "var(--accent-ink)" : "var(--ink)",
                       border: msg.role === "user" ? "none" : "1px solid var(--border)",
                       borderRadius: "10px",
                       padding: "12px 16px",
@@ -924,7 +924,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                             </summary>
                             <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px" }}>
                               {msg.crag.bare_acts.map((b) => (
-                                <div key={`${b.act_code}-${b.section}`} style={{ border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", background: "#f4f7f5" }}>
+                                <div key={`${b.act_code}-${b.section}`} style={{ border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", background: "var(--emerald-tint)" }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                                     <strong style={{ color: "var(--navy)" }}>
                                       {b.act_name} — {b.section}
@@ -948,7 +948,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                             </summary>
                             <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px" }}>
                               {msg.crag.web_precedents.map((hit, idx) => (
-                                <div key={`${hit.url}-${idx}`} style={{ border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", background: "#fcfaf3" }}>
+                                <div key={`${hit.url}-${idx}`} style={{ border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", background: "var(--bg-parchment)" }}>
                                   <div style={{ fontWeight: 600, color: "var(--navy)" }}>{hit.title}</div>
                                   <div style={{ fontSize: "11px", color: "var(--gold-dark)", wordBreak: "break-all" }}>{hit.url}</div>
                                   <div style={{ fontSize: "12px", color: "var(--ink-muted)", marginTop: "3px" }}>{hit.snippet}</div>
@@ -992,7 +992,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                 ))
               )}
               {cragBusy && (
-                <div style={{ alignSelf: "flex-start", fontSize: "12.5px", color: "var(--ink-muted)", padding: "8px 12px", background: "#ffffff", border: "1px solid var(--border)", borderRadius: "8px" }}>
+                <div style={{ alignSelf: "flex-start", fontSize: "12.5px", color: "var(--ink-muted)", padding: "8px 12px", background: "var(--bg-vellum)", border: "1px solid var(--border)", borderRadius: "8px" }}>
                   Analyzing case records and searching anonymized legal precedents...
                 </div>
               )}
@@ -1357,7 +1357,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                   <>
                     <div className="danger-callout" style={{ padding: "10px 12px" }}>
                       <ShieldAlert size={17} color="var(--crimson)" style={{ flexShrink: 0, marginTop: "2px" }} />
-                      <div style={{ fontSize: "12px", color: "#7f1d1d" }}>
+                      <div style={{ fontSize: "12px", color: "var(--crimson)" }}>
                         <strong>DPDP Privacy Shield:</strong> Party names, FIR numbers, and contact details are blocked locally before any search leaves your machine.
                       </div>
                     </div>
@@ -1562,7 +1562,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
 
                     {webError && (
                       <div className="warning-callout" style={{ flexDirection: "column", gap: "8px", padding: "10px 12px" }}>
-                        <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "12.5px", color: "#7f1d1d" }}>
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "12.5px", color: "var(--crimson)" }}>
                           <AlertTriangle size={16} color="var(--crimson)" style={{ flexShrink: 0, marginTop: "2px" }} />
                           <span>{webError}</span>
                         </div>

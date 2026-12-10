@@ -570,6 +570,12 @@ export function App() {
             )}
           </div>
         </header>
+        <nav className="mobile-workspace-nav" aria-label="Quick workspace navigation">
+          {([["library", "Cases"], ["calendar", "Hearings"], ["draft", "Draft"], ["research", "Research"]] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-current={phase === id ? "page" : undefined} onClick={() => setPhase(id)}>{label}</button>
+          ))}
+          <button type="button" onClick={() => setDrawerOpen(true)}>More</button>
+        </nav>
 
         <main
           className={

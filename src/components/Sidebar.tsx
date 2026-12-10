@@ -103,7 +103,7 @@ export function Sidebar({
                       </span>
                     )}
                   </h1>
-                  <div className="brand-subtitle">Chambers Assistant</div>
+                  <div className="brand-subtitle">Legal Workspace</div>
                 </div>
               </div>
               {onCloseMobile && (
@@ -137,7 +137,7 @@ export function Sidebar({
                   }}
                   disabled={!activeCase}
                   title="Rename active matter"
-                  style={{ background: "transparent", border: "none", color: "#e9c259", cursor: activeCase ? "pointer" : "default", display: "inline-flex", alignItems: "center", padding: "2px", opacity: activeCase ? 1 : 0.4 }}
+                  style={{ background: "transparent", border: "none", color: "var(--gold-dark)", cursor: activeCase ? "pointer" : "default", display: "inline-flex", alignItems: "center", padding: "2px", opacity: activeCase ? 1 : 0.4 }}
                 >
                   <Pencil size={14} />
                 </button>
@@ -146,7 +146,7 @@ export function Sidebar({
                   onClick={() => activeCase && onDeleteCase(activeCase.id)}
                   disabled={!activeCase}
                   title="Move active matter to Recycle Bin"
-                  style={{ background: "transparent", border: "none", color: "#e9c259", cursor: activeCase ? "pointer" : "default", display: "inline-flex", alignItems: "center", padding: "2px", opacity: activeCase ? 1 : 0.4 }}
+                  style={{ background: "transparent", border: "none", color: "var(--gold-dark)", cursor: activeCase ? "pointer" : "default", display: "inline-flex", alignItems: "center", padding: "2px", opacity: activeCase ? 1 : 0.4 }}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -160,7 +160,7 @@ export function Sidebar({
                   style={{
                     background: "transparent",
                     border: "none",
-                    color: "#e9c259",
+                    color: "var(--gold-dark)",
                     cursor: "pointer",
                     display: "inline-flex",
                     alignItems: "center",
@@ -224,7 +224,7 @@ export function Sidebar({
                               type="button"
                               onClick={() => onRestoreCase(c.id)}
                               title="Restore matter"
-                              style={{ background: "transparent", border: "none", color: "#e9c259", cursor: "pointer", display: "inline-flex", padding: 0 }}
+                              style={{ background: "transparent", border: "none", color: "var(--gold-dark)", cursor: "pointer", display: "inline-flex", padding: 0 }}
                             >
                               <Undo2 size={13} />
                             </button>

@@ -418,7 +418,7 @@ export function CaseLibraryView({
           <div className="warning-callout">
             <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0, marginTop: "2px" }} />
             <div style={{ fontSize: "13px" }}>
-              <strong style={{ color: "#92400e" }}>
+              <strong style={{ color: "var(--amber)" }}>
                 Case Record Advisory ({alertDocs.length} file(s) flagged)
               </strong>
               <ul style={{ margin: "6px 0 0", paddingLeft: "18px", color: "var(--ink)" }}>
@@ -436,7 +436,7 @@ export function CaseLibraryView({
           <div className="warning-callout">
             <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0, marginTop: "2px" }} />
             <div style={{ fontSize: "13px" }}>
-              <strong style={{ color: "#92400e" }}>
+              <strong style={{ color: "var(--amber)" }}>
                 Verification Advisory: {flaggedSentences.length} statement(s) had limited keyword overlap
               </strong>
               <ul style={{ margin: "6px 0 0", paddingLeft: "18px", color: "var(--ink)" }}>
@@ -491,7 +491,7 @@ export function CaseLibraryView({
   }
 
   return (
-    <div className="screen-stack">
+    <div className="screen-stack case-workspace">
       {subNavBar}
       <div className="vault-strip">
         <div className="vault-strip-left">
@@ -544,11 +544,17 @@ export function CaseLibraryView({
         </div>
       </section>
 
+      <div className="matter-metrics" aria-label="Current matter statistics">
+        <button type="button" onClick={() => onNavigatePhase("library")}><span>Indexed documents</span><strong>{documents.length}</strong></button>
+        <button type="button" onClick={() => onNavigatePhase("ledger")}><span>Extracted facts</span><strong>{ledgerEntries.length}</strong></button>
+        <button type="button" onClick={() => onNavigatePhase("draft")}><span>Saved drafts</span><strong>{drafts.length}</strong></button>
+        <button type="button" onClick={() => onNavigatePhase("calendar")}><span>Scheduled events</span><strong>{events.length}</strong></button>
+      </div>
       {alertDocs.length > 0 && (
         <div className="warning-callout">
           <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0, marginTop: "2px" }} />
           <div style={{ fontSize: "13px" }}>
-            <strong style={{ color: "#92400e" }}>
+            <strong style={{ color: "var(--amber)" }}>
               {alertDocs.length} Document Alert(s) Detected
             </strong>
             <div style={{ color: "var(--ink-muted)", marginTop: "2px" }}>
@@ -814,7 +820,7 @@ export function CaseLibraryView({
                   <div className="warning-callout" style={{ padding: "10px 12px" }}>
                     <AlertTriangle size={16} color="#d97706" style={{ flexShrink: 0, marginTop: "2px" }} />
                     <div style={{ flex: 1, fontSize: "12.5px", display: "flex", flexDirection: "column", gap: "8px" }}>
-                      <div style={{ color: "#92400e", fontWeight: 600 }}>{doc.relation_warning}</div>
+                      <div style={{ color: "var(--amber)", fontWeight: 600 }}>{doc.relation_warning}</div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
                         <button
                           type="button"
@@ -854,7 +860,7 @@ export function CaseLibraryView({
                 )}
 
                 {doc.quality_note && (
-                  <div style={{ fontSize: "12px", color: "#92400e", background: "var(--amber-tint)", padding: "7px 10px", borderRadius: "6px" }}>
+                  <div style={{ fontSize: "12px", color: "var(--amber)", background: "var(--amber-tint)", padding: "7px 10px", borderRadius: "6px" }}>
                     {doc.quality_note}
                   </div>
                 )}

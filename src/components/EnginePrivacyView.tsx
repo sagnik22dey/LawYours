@@ -204,7 +204,8 @@ export function EnginePrivacyView({
   const isSignedIn = Boolean(googleAuth?.connected) || !isTauriRuntime() || Boolean(sub?.trial);
 
   return (
-    <div className="screen-stack">
+    <div className="screen-stack settings-workspace">
+      <div className="workspace-intro"><span className="workspace-kicker">Account</span><h2>Plan &amp; AI access</h2><p>Manage your subscription, usage and AI tools.</p></div>
       <section className="card gold-top-accent">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -351,7 +352,7 @@ export function EnginePrivacyView({
                   border: "1px solid var(--border)",
                   borderRadius: "8px",
                   padding: "14px 16px",
-                  background: "#ffffff",
+                  background: "var(--bg-vellum)",
                   display: "flex",
                   flexDirection: "column",
                   gap: "8px",
@@ -390,7 +391,7 @@ export function EnginePrivacyView({
                   border: "1px solid var(--border)",
                   borderRadius: "8px",
                   padding: "14px 16px",
-                  background: "#ffffff",
+                  background: "var(--bg-vellum)",
                   display: "flex",
                   flexDirection: "column",
                   gap: "10px",

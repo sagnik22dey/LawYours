@@ -937,7 +937,7 @@ export function DraftingStudioView({
   }
 
   return (
-    <div className="studio-root">
+    <div className="studio-root drafting-workspace">
       <section className="card studio-bar">
         <div className="card-body" style={{ gap: "var(--sp-3)", padding: "var(--sp-3) var(--sp-4)" }}>
           <div className="studio-bar-row">

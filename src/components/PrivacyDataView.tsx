@@ -290,7 +290,8 @@ export function PrivacyDataView({
   }
 
   return (
-    <div className="screen-stack">
+    <div className="screen-stack settings-workspace">
+      <div className="workspace-intro"><span className="workspace-kicker">Security</span><h2>Privacy &amp; sync</h2><p>Manage connected accounts, permissions and backup preferences.</p></div>
       <div className="card">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>

@@ -330,7 +330,8 @@ export function HearingsCalendarView({
   }
 
   return (
-    <div className="screen-stack">
+    <div className="screen-stack settings-workspace">
+      <div className="workspace-intro"><span className="workspace-kicker">Schedule</span><h2>Hearings &amp; deadlines</h2><p>Manage court appearances, reminders and matter events.</p></div>
       <section className="card gold-top-accent">
         <div className="card-header" style={{ flexWrap: "wrap", gap: "10px" }}>
           <div>

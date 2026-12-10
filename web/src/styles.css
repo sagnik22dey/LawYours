@@ -458,3 +458,19 @@ body { background-image:var(--ambient); background-attachment:fixed; }
 .card,.modal-panel { background:var(--glass-bg-strong); border-color:var(--glass-edge); border-radius:16px; box-shadow:var(--glass-shadow); }
 .toast { background:var(--bg-vellum); color:var(--ink); border-color:var(--border); }
 @media(prefers-reduced-transparency: reduce) { .site-nav { backdrop-filter:none; background:var(--bg-vellum); } .card,.modal-panel { background:var(--bg-vellum); } }
+
+/* Marketing and administration workspace */
+:root { --amber:#a15b13; --amber-tint:rgba(161,91,19,.12); --emerald-tint:rgba(13,148,136,.12); --crimson-tint:rgba(180,35,66,.12); }
+:root[data-theme="dark"] { --amber:#fbbf66; --amber-tint:rgba(251,191,102,.12); --emerald-tint:rgba(45,212,191,.12); --crimson-tint:rgba(253,164,175,.12); }
+.hero-banner { margin:18px auto 0; max-width:1280px; border:1px solid var(--glass-edge); border-radius:28px; }
+.hero-title { letter-spacing:-.045em; font-weight:700; }
+.landing-feature-glass { background:var(--glass-bg-strong); color:var(--ink); border-color:var(--glass-edge); }
+.card-title { color:var(--ink); letter-spacing:-.02em; font-weight:650; }
+.card-gold { border-top:1px solid var(--glass-edge); }
+.btn { border-radius:11px; min-height:38px; }
+.admin-navigation { position:sticky; top:76px; z-index:20; background:var(--bg-vellum); border-radius:15px; box-shadow:var(--glass-shadow); }
+.admin-workspace .card { min-width:0; }
+.admin-workspace .card-body { min-width:0; overflow-x:auto; }
+.admin-workspace .toggle-btn { min-height:36px; }
+.input:focus-visible,.select:focus-visible,.textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media(max-width:700px) { .hero-banner { margin:10px; padding:32px 18px; border-radius:20px; } .admin-navigation { position:static; } .container { padding-inline:14px; } .site-nav-inner { padding:10px 14px; } }

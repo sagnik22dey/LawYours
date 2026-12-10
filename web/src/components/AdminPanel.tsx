@@ -342,7 +342,7 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
   const totalMembers = (overview?.firms ?? []).reduce((sum, f) => sum + f.members.length, 0);
 
   return (
-    <div className="container" style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+    <div className="container admin-workspace" style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
       <div className="card card-gold">
         <div className="card-header">
           <div>
@@ -435,7 +435,7 @@ export function AdminPanel({ onNotify }: AdminPanelProps) {
         )}
       </div>
 
-      <div className="toggle-group" style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
+      <div className="toggle-group admin-navigation" style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
         <button type="button" className={`toggle-btn ${tab === "firms" ? "active" : ""}`} onClick={() => setTab("firms")}>
           <Users size={13} style={{ verticalAlign: "middle", marginRight: "6px" }} />
           Law Firms &amp; Members
