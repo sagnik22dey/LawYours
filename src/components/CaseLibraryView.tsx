@@ -113,6 +113,8 @@ export function CaseLibraryView({
   onNavigatePhase,
 }: CaseLibraryViewProps) {
   const [folderFilter, setFolderFilter] = useState("all");
+  const [fileQuery, setFileQuery] = useState("");
+  useEffect(() => { setFolderFilter("all"); setFileQuery(""); }, [activeCase?.id]);
   const [ledgerFilter, setLedgerFilter] = useState("");
   const [driveTree, setDriveTree] = useState<CaseGeneratedFolderTree | null>(null);
   const [previewDriveItem, setPreviewDriveItem] = useState<GeneratedOutputItem | null>(null);
@@ -158,11 +160,9 @@ export function CaseLibraryView({
   );
 
   const filteredDocs = useMemo(() => {
-    if (folderFilter === "all") {
-      return documents;
-    }
-    return documents.filter((d) => folderOf(d) === folderFilter);
-  }, [documents, folderFilter]);
+    const q = fileQuery.trim().toLowerCase();
+    return documents.filter((d) => (folderFilter === "all" || folderOf(d) === folderFilter) && (!q || `${d.title} ${d.doc_type} ${d.folder_category}`.toLowerCase().includes(q)));
+  }, [documents, folderFilter, fileQuery]);
 
   const alertDocs = useMemo(
     () =>
@@ -564,6 +564,7 @@ export function CaseLibraryView({
         </div>
       )}
 
+      <div className="case-file-search"><label htmlFor="case-file-search">Find a document</label><input id="case-file-search" className="input-field" type="search" placeholder="Search file names, types or folders" value={fileQuery} onChange={(e) => setFileQuery(e.target.value)} /></div>
       <div className="filter-pills-row" role="tablist" aria-label="Case folder filters">
         <button
           type="button"
@@ -631,7 +632,7 @@ export function CaseLibraryView({
       </div>
 
       {drafts.length > 0 && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "10px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "10px" }}>
           {drafts.map((dr) => (
             <article key={dr.id} className="card">
               <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -695,7 +696,7 @@ export function CaseLibraryView({
                 Generate a Case Brief Summary, save a Draft, pin Search Results, or save an Argument to populate this per-case Drive folder tree.
               </div>
             ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "8px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: "8px" }}>
                 {driveTree.items.map((item) => (
                   <div
                     key={item.drive_path}
@@ -761,7 +762,7 @@ export function CaseLibraryView({
             </div>
           </div>
           <span className="badge badge-emerald">
-            {folderFilter === "all" ? documents.length : filteredDocs.length} file(s)
+            {filteredDocs.length} file(s)
           </span>
         </div>
         <div className="card-body">
@@ -778,7 +779,7 @@ export function CaseLibraryView({
         {filteredDocs.length === 0 ? (
           <div className="empty-state-box">
             {documents.length > 0
-              ? `No files filed under "${formatFolderLabel(folderFilter)}" yet.`
+              ? fileQuery.trim() ? "No documents match your search." : `No files filed under "${formatFolderLabel(folderFilter)}" yet.`
               : isTauriRuntime()
                 ? "No case files ingested yet for this matter. Tap “Ingest & Auto-File Case Documents” above to index .docx, .pdf, .txt, or .md records."
                 : "Running in Vite browser preview. Launch Tauri to pick and index real local case files."}

@@ -307,8 +307,9 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }, [activeCase?.id]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages, cragBusy]);
+    const thread = chatEndRef.current?.parentElement;
+    if (thread && mobileTab === "chat") thread.scrollTop = thread.scrollHeight;
+  }, [chatMessages, cragBusy, mobileTab]);
 
   useEffect(() => {
     searchBareActs(bareQuery, actFilter)
@@ -423,7 +424,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }
 
   function handleChatKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void sendChatPrompt(cragQuery);
     }
@@ -546,7 +547,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
 
   async function handleRunWebSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!webQuery.trim() || localPiiError) {
+    if (!webQuery.trim() || localPiiError || webBusy || matchingBusy) {
       return;
     }
     if (!isTauriRuntime()) {
@@ -807,7 +808,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           </div>
 
           <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-            <div className="chat-thread-box">
+            <div className="chat-thread-box" role="log" aria-label="Argument conversation">
               {chatMessages.length === 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "12px", margin: "auto 0", padding: "12px" }}>
                   <div style={{ textAlign: "center" }}>
@@ -999,9 +1000,10 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
               <div ref={chatEndRef} />
             </div>
 
-            <form onSubmit={handleRunCrag} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <form className="argument-composer" onSubmit={handleRunCrag} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <textarea
                 className="textarea-field"
+                aria-label="Argument message"
                 rows={2}
                 placeholder="Describe or dictate the argument to prepare (English or Indian regional language -> English)..."
                 value={cragQuery}
@@ -1064,7 +1066,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           </div>
         </section>
 
-        <section className={`card argument-card ${mobileTab === "search" ? "mobile-pane-active" : "mobile-pane-hidden"}`}>
+        <section className={`card argument-card search-workspace ${mobileTab === "search" ? "mobile-pane-active" : "mobile-pane-hidden"}`}>
           <div className="card-header" style={{ flexWrap: "wrap", gap: "8px" }}>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -1126,7 +1128,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
 
             <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
                 { rightMode === "saved" ? (
-                  <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: "180px" }}>
+                  <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
                     {savedArguments.length === 0 ? (
                       <div style={{ padding: "24px 16px", textAlign: "center", background: "var(--bg-parchment)", border: "1px dashed var(--border-strong)", borderRadius: "8px", color: "var(--ink-muted)", fontSize: "13px" }}>
                         No saved argument briefs for {activeCase?.name ?? "this case"} yet. Click &ldquo;Save to Case&rdquo; on any prepared argument to store it locally and sync to your Drive Arguments folder.
@@ -1183,7 +1185,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                     )}
                   </div>
                 ) : rightMode === "pinned" ? (
-                  <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: "180px" }}>
+                  <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
                     {pinnedPrecedents.length === 0 ? (
                       <div style={{ padding: "24px 16px", textAlign: "center", background: "var(--bg-parchment)", border: "1px dashed var(--border-strong)", borderRadius: "8px", color: "var(--ink-muted)", fontSize: "13px" }}>
                         No precedents pinned to {activeCase?.name ?? "this case"} yet. Search or click &ldquo;Match for Case&rdquo; under Case Law and pin relevant Supreme Court, High Court, or District Court judgments to ground every AI argument.
@@ -1284,7 +1286,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       />
                     </div>
 
-                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: "180px" }}>
+                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
                       {bareHits.length === 0 ? (
                         <div style={{ padding: "24px 16px", textAlign: "center", background: "var(--bg-parchment)", border: "1px dashed var(--border-strong)", borderRadius: "8px", color: "var(--ink-muted)", fontSize: "13px" }}>
                           No matching Bare Act provisions in offline index. Try searching India Code directly under Case Law.
@@ -1362,7 +1364,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       </div>
                     </div>
 
-                    <form onSubmit={handleRunWebSearch} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    <form className="case-search-composer" onSubmit={handleRunWebSearch} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                         <select
                           aria-label="Court tier scope"
@@ -1569,7 +1571,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                       </div>
                     )}
 
-                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: showSearchExtras ? "140px" : "320px" }}>
+                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
                       {webHits.length === 0 && !webError ? (
                         <div style={{ padding: "24px 16px", textAlign: "center", background: "var(--bg-parchment)", border: "1px dashed var(--border-strong)", borderRadius: "8px", color: "var(--ink-muted)", fontSize: "13px" }}>
                           Precedent matches from your Argument Prep queries or manual searches appear here for quick citation copying.

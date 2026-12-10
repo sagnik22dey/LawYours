@@ -212,6 +212,11 @@ export function DraftingStudioView({
   const [assistantInput, setAssistantInput] = useState("");
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [assistantTurns, setAssistantTurns] = useState<AssistantTurn[]>([]);
+  const assistantThreadRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const thread = assistantThreadRef.current;
+    if (assistantOpen && thread) thread.scrollTop = thread.scrollHeight;
+  }, [assistantOpen, assistantTurns, assistantBusy]);
   const [listening, setListening] = useState(false);
   const [translatingVoice, setTranslatingVoice] = useState(false);
   const [voiceLang, setVoiceLang] = useState("en-IN");
@@ -232,7 +237,7 @@ export function DraftingStudioView({
       return;
     }
     const tracks = getComputedStyle(grid).gridTemplateColumns.split(" ").map((v) => parseFloat(v) || 0);
-    dragRef.current = { which, startX: e.clientX, startW: tracks[which === "templates" ? 0 : 1] };
+    dragRef.current = { which, startX: e.clientX, startW: tracks[which === "templates" ? 0 : 2] };
     setActiveResizer(which);
     document.body.classList.add("pane-resizing");
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -243,9 +248,10 @@ export function DraftingStudioView({
     if (!drag) {
       return;
     }
-    const next = Math.min(560, Math.max(200, Math.round(drag.startW + (e.clientX - drag.startX))));
+    const limit = Math.max(180, Math.floor((gridRef.current?.clientWidth ?? 1000) * 0.24));
+    const next = Math.min(limit, Math.max(180, Math.round(drag.startW + (e.clientX - drag.startX))));
     setPaneWidths((prev) => {
-      const base = prev ?? { templates: 270, fields: 330 };
+      const base = prev ?? { templates: 200, fields: 220 };
       return drag.which === "templates"
         ? { ...base, templates: next }
         : { ...base, fields: next };
@@ -266,8 +272,9 @@ export function DraftingStudioView({
 
   function nudgeResize(which: "templates" | "fields", delta: number) {
     setPaneWidths((prev) => {
-      const base = prev ?? { templates: 270, fields: 330 };
-      const next = Math.min(560, Math.max(200, base[which] + delta));
+      const base = prev ?? { templates: 200, fields: 220 };
+      const limit = Math.max(180, Math.floor((gridRef.current?.clientWidth ?? 1000) * 0.24));
+      const next = Math.min(limit, Math.max(180, base[which] + delta));
       return { ...base, [which]: next };
     });
   }
@@ -925,14 +932,14 @@ export function DraftingStudioView({
       <section className="card studio-bar">
         <div className="card-body" style={{ gap: "var(--sp-3)", padding: "var(--sp-3) var(--sp-4)" }}>
           <div className="studio-bar-row">
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", flex: "1 1 260px", minWidth: "180px" }}>
+          <div className="studio-draft-identity">
             <input
               className="input-field"
               aria-label="Draft title"
               placeholder={isBlankDraft ? "Untitled blank draft..." : "Draft title inside case..."}
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
-              style={{ maxWidth: "300px" }}
+              style={{ minWidth: 0 }}
             />
             <select
               className="select-field"
@@ -945,11 +952,11 @@ export function DraftingStudioView({
               <option value="finalized">Finalized</option>
               <option value="filed">Filed in Court</option>
             </select>
-            <span className={`studio-section-tag ${isBlankDraft ? "gold" : ""}`}>
+            <span className={`studio-section-tag ${isBlankDraft ? "gold" : ""}`} title={isBlankDraft ? "Blank draft" : detail?.title}>
               {isBlankDraft ? "Blank draft" : detail?.title ?? "Loading template..."}
             </span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", flexWrap: "wrap" }}>
+          <div className="studio-draft-actions">
             <button
               type="button"
               className="btn btn-primary"
@@ -1105,8 +1112,8 @@ export function DraftingStudioView({
         ref={gridRef}
         style={
           {
-            "--pane-templates": `${paneWidths?.templates ?? 270}px`,
-            "--pane-fields": `${paneWidths?.fields ?? 330}px`,
+            "--pane-templates": `${paneWidths?.templates ?? 200}px`,
+            "--pane-fields": `${paneWidths?.fields ?? 220}px`,
           } as React.CSSProperties
         }
       >
@@ -1572,6 +1579,7 @@ export function DraftingStudioView({
         className="floating-assistant-fab"
         onClick={() => setAssistantOpen((v) => !v)}
         aria-label="Toggle Draft Assistant"
+        aria-expanded={assistantOpen}
         title="Open Draft Assistant"
       >
         {assistantOpen ? <X size={18} /> : <MessageCircle size={18} />}
@@ -1583,8 +1591,8 @@ export function DraftingStudioView({
           <div
             className="card-header"
             style={{
-              background: "var(--navy)",
-              color: "#ffffff",
+              background: "var(--bg-vellum)",
+              color: "var(--ink)",
               borderBottom: "2px solid var(--gold)",
               padding: "12px 14px",
             }}
@@ -1593,7 +1601,7 @@ export function DraftingStudioView({
               <div style={{ fontFamily: "var(--font-serif)", fontSize: "15px", fontWeight: 700 }}>
                 Draft Assistant
               </div>
-              <div style={{ fontSize: "11px", color: "rgba(243,240,234,0.75)" }}>
+              <div style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
                 Instruct edits, add paragraphs, or dictate revisions
               </div>
             </div>
@@ -1602,7 +1610,7 @@ export function DraftingStudioView({
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  style={{ color: "#ffffff", padding: "4px 8px", fontSize: "11px" }}
+                  style={{ color: "var(--ink)", padding: "4px 8px", fontSize: "11px" }}
                   onClick={() => setAssistantTurns([])}
                   title="Clear conversation"
                 >
@@ -1614,7 +1622,7 @@ export function DraftingStudioView({
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  style={{ color: "#e9c259", padding: "4px 8px", fontSize: "11px" }}
+                  style={{ color: "var(--gold-dark)", padding: "4px 8px", fontSize: "11px" }}
                   onClick={handleUndoAssistant}
                 >
                   <Undo2 size={13} />
@@ -1624,7 +1632,7 @@ export function DraftingStudioView({
               <button
                 type="button"
                 className="btn btn-ghost"
-                style={{ color: "#ffffff", padding: "4px" }}
+                style={{ color: "var(--ink)", padding: "4px" }}
                 onClick={() => setAssistantOpen(false)}
                 aria-label="Close Draft Assistant"
               >
@@ -1634,6 +1642,10 @@ export function DraftingStudioView({
           </div>
 
           <div
+            ref={assistantThreadRef}
+            className="assistant-thread"
+            role="log"
+            aria-label="Draft Assistant conversation"
             style={{
               flex: 1,
               overflowY: "auto",
@@ -1659,8 +1671,8 @@ export function DraftingStudioView({
                     borderRadius: "8px",
                     fontSize: "12.5px",
                     lineHeight: 1.45,
-                    background: t.role === "user" ? "var(--navy)" : "#ffffff",
-                    color: t.role === "user" ? "#ffffff" : "var(--ink)",
+                    background: t.role === "user" ? "var(--accent)" : "var(--bg-vellum)",
+                    color: t.role === "user" ? "var(--accent-ink)" : "var(--ink)",
                     border: t.role === "assistant" ? "1px solid var(--border)" : "none",
                   }}
                 >
@@ -1673,14 +1685,16 @@ export function DraftingStudioView({
                 </div>
               ))
             )}
+            {assistantBusy && <div className="chat-progress" role="status">Preparing draft changes…</div>}
           </div>
 
           <form
+            className="assistant-composer"
             onSubmit={handleAssistantSend}
             style={{
               padding: "10px 12px",
               borderTop: "1px solid var(--border)",
-              background: "#ffffff",
+              background: "var(--bg-vellum)",
               display: "flex",
               flexDirection: "column",
               gap: "8px",
@@ -1690,8 +1704,15 @@ export function DraftingStudioView({
               className="textarea-field"
               rows={2}
               placeholder="e.g., Replace line 7 with: The Applicant has deep roots in Kolkata... or speak in English / regional language"
+              aria-label="Draft Assistant message"
               value={assistantInput}
               onChange={(e) => setAssistantInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
             />
             {interimSpeech && (
               <div style={{ fontSize: "11.5px", color: "var(--navy)", background: "var(--bg-parchment)", padding: "4px 8px", borderRadius: "4px" }}>
