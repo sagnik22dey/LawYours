@@ -1,6 +1,6 @@
-use docx_rs::{AlignmentType, Docx, PageMargin, Paragraph, Run, RunFonts};
 use serde::Serialize;
 use std::path::Path;
+use std::io::Write;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -16,12 +16,12 @@ pub struct ExportResult {
     pub format: String,
 }
 
-fn calibri_fonts() -> RunFonts {
-    RunFonts::new()
-        .ascii("Calibri")
-        .hi_ansi("Calibri")
-        .east_asia("Calibri")
-        .cs("Calibri")
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn is_centered_court_header(line: &str, idx: usize) -> bool {
@@ -217,23 +217,14 @@ pub fn export_docx(content: &str, target: &Path, base_pt: u32) -> Result<ExportR
     let body_hp = (base as usize) * 2;
     let head_hp = (base as usize + 3) * 2;
 
-    let margins = PageMargin {
-        top: 1800,
-        left: 1800,
-        bottom: 1800,
-        right: 1800,
-        header: 720,
-        footer: 720,
-        gutter: 0,
-    };
-    let mut doc = Docx::new().page_margin(margins);
+    let mut document = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1800" w:right="1800" w:bottom="1800" w:left="1800" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#,
+    );
 
     for (idx, raw_para) in content.split('\n').enumerate() {
         let para_text = raw_para.trim_end();
         if para_text.trim().is_empty() {
-            doc = doc.add_paragraph(
-                Paragraph::new().add_run(Run::new().add_text("").fonts(calibri_fonts()).size(body_hp)),
-            );
+            document.push_str(&format!(r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="{body_hp}"/></w:rPr><w:t xml:space="preserve"></w:t></w:r></w:p>"#));
             continue;
         }
 
@@ -242,45 +233,51 @@ pub fn export_docx(content: &str, target: &Path, base_pt: u32) -> Result<ExportR
             || is_centered_versus(&plain)
             || is_bold_subheader_or_case_line(&plain);
         let size_hp = if is_centered_court_header(&plain, idx) { head_hp } else { body_hp };
-
-        let mut p = Paragraph::new();
+        let align = if is_centered_court_header(&plain, idx) || is_centered_versus(&plain) {
+            "center"
+        } else if is_body_justify_candidate(&plain) {
+            "both"
+        } else {
+            "left"
+        };
+        document.push_str(&format!(r#"<w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>"#));
         for (seg, style) in parse_marker_runs(para_text) {
             if seg.is_empty() {
                 continue;
             }
-            let mut run = Run::new()
-                .add_text(&seg)
-                .fonts(calibri_fonts())
-                .size(size_hp);
+            document.push_str(r#"<w:r><w:rPr>"#);
+            document.push_str(r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#);
+            document.push_str(&format!(r#"<w:sz w:val="{size_hp}"/>"#));
             if style.bold || forced_bold {
-                run = run.bold();
+                document.push_str(r#"<w:b />"#);
             }
             if style.italic {
-                run = run.italic();
+                document.push_str(r#"<w:i />"#);
             }
             if style.underline {
-                run = run.underline("single");
+                document.push_str(r#"<w:u w:val="single" />"#);
             }
             if style.highlight {
-                run = run.highlight("yellow");
+                document.push_str(r#"<w:highlight w:val="yellow" />"#);
             }
-            p = p.add_run(run);
+            document.push_str(r#"</w:rPr><w:t xml:space="preserve">"#);
+            document.push_str(&xml_escape(&seg));
+            document.push_str(r#"</w:t></w:r>"#);
         }
-
-        let align = if is_centered_court_header(&plain, idx) || is_centered_versus(&plain) {
-            AlignmentType::Center
-        } else if is_body_justify_candidate(&plain) {
-            AlignmentType::Both
-        } else {
-            AlignmentType::Left
-        };
-        doc = doc.add_paragraph(p.align(align));
+        document.push_str(r#"</w:p>"#);
     }
+    document.push_str(r#"</w:body></w:document>"#);
 
     let file = std::fs::File::create(target)?;
-    doc.build()
-        .pack(file)
-        .map_err(|e| ExportError::Docx(e.to_string()))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("[Content_Types].xml", options).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.write_all(br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.start_file("_rels/.rels", options).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.write_all(br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.start_file("word/document.xml", options).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.write_all(document.as_bytes()).map_err(|e| ExportError::Docx(e.to_string()))?;
+    zip.finish().map_err(|e| ExportError::Docx(e.to_string()))?;
     Ok(ExportResult {
         path: target.to_string_lossy().into(),
         format: "docx".into(),

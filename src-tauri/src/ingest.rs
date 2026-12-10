@@ -1328,7 +1328,7 @@ mod tests {
         let mut buf = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut buf);
-            let options = zip::write::FileOptions::default();
+            let options = zip::write::SimpleFileOptions::default();
             zip.start_file("word/document.xml", options).unwrap();
             zip.write_all(document_xml.as_bytes()).unwrap();
             zip.finish().unwrap();
