@@ -1,34 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Bold,
   Check,
   CheckCheck,
   CloudUpload,
   Copy,
   Download,
-  Eye,
   FilePlus2,
   FileText,
   FolderCheck,
   Hash,
-  Highlighter,
   History,
-  Italic,
   Lock,
-  Maximize2,
   MessageCircle,
   Mic,
   MicOff,
-  Minimize2,
-  Plus,
   RotateCcw,
   Save,
   Send,
   Sparkles,
   SpellCheck2,
   Trash2,
-  Underline,
   Undo2,
   X,
 } from "lucide-react";
@@ -63,14 +55,6 @@ import {
   VoiceSessionHandle,
   startHybridVoiceCapture,
 } from "../lib/voice";
-import {
-  MARKER_ORDER,
-  MARKERS,
-  MarkerKind,
-  docStats,
-  splitRichSegments,
-  toggleMarker,
-} from "../lib/richtext";
 
 interface DraftingStudioViewProps {
   activeCase: CaseRecord | null;

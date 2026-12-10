@@ -3144,7 +3144,8 @@ body.pane-resizing {
 .sidebar .engine-status-idle { color:var(--amber); }
 .sidebar .drawer-close-btn,.hamburger-btn { color:var(--ink); background:var(--accent-soft); }
 .sidebar .brand-header { border-color:var(--border); }
-.card-header,.drafting-pane-head { border-color:var(--border); }
+.card-header,.drafting-pane-head { border-color:var(--border); background:transparent; }
+.toast-banner { background:var(--bg-vellum); color:var(--ink); border:1px solid var(--border); border-left:4px solid var(--accent); }
 .card-title,.matter-title-serif,.topbar-heading { color:var(--ink); letter-spacing:-.025em; }
 .card-title { font-weight:650; }
 .input-field,.textarea-field,.select-field,.drafting-field-input { background:var(--bg-vellum); color:var(--ink); border-color:var(--border-strong); }
@@ -3186,5 +3187,6 @@ body.pane-resizing {
  .matter-metrics strong { font-size:25px; }
  .floating-assistant-fab { bottom:80px; }
  .floating-assistant-panel { bottom:134px; }
+ .toast-banner { top:auto; bottom:max(76px,calc(env(safe-area-inset-bottom) + 68px)); }
 }
 @media print { .mobile-workspace-nav,.matter-metrics,.workspace-intro { display:none !important; } }
