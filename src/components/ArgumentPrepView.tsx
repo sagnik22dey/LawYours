@@ -37,6 +37,7 @@ import {
   SearchHit,
   SearchOutcome,
   SearchScope,
+  clearChatMessages,
   deleteCaseArgument,
   deleteCasePrecedent,
   exportWithDialog,
@@ -171,6 +172,9 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   const [autoWebPrecedents, setAutoWebPrecedents] = useState(true);
   const [cragBusy, setCragBusy] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(Boolean(activeCase?.id && isTauriRuntime()));
+  const [searchHistoryLoading, setSearchHistoryLoading] = useState(Boolean(activeCase?.id && isTauriRuntime()));
+  const [clearingChat, setClearingChat] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [exportPreviewDoc, setExportPreviewDoc] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -233,8 +237,11 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
     if (!activeCase?.id || !isTauriRuntime()) {
       return;
     }
+    let cancelled = false;
+    setHistoryLoading(true);
     listChatMessages(activeCase.id, "argument")
       .then((rows) => {
+        if (cancelled) return;
         if (rows.length === 0) {
           return;
         }
@@ -259,7 +266,9 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           }),
         );
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
   }, [activeCase?.id]);
 
   useEffect(() => {
@@ -268,8 +277,11 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
       setWebBackend(null);
       return;
     }
+    let cancelled = false;
+    setSearchHistoryLoading(true);
     listChatMessages(activeCase.id, "case_law")
       .then((rows) => {
+        if (cancelled) return;
         const lastAssistant = [...rows].reverse().find((r) => r.role === "assistant");
         if (!lastAssistant) {
           setWebHits([]);
@@ -303,7 +315,9 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
           setWebHits([]);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (!cancelled) setSearchHistoryLoading(false); });
+    return () => { cancelled = true; };
   }, [activeCase?.id]);
 
   useEffect(() => {
@@ -319,7 +333,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
 
   async function sendChatPrompt(rawPrompt: string) {
     const prompt = rawPrompt.trim();
-    if (!prompt || cragBusy) {
+    if (!prompt || cragBusy || historyLoading || clearingChat) {
       return;
     }
     const userMsg: ChatMessage = {
@@ -416,6 +430,16 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
     } finally {
       setCragBusy(false);
     }
+  }
+
+  async function handleClearConversation() {
+    if (cragBusy || historyLoading || clearingChat) return;
+    setClearingChat(true);
+    try {
+      if (activeCase?.id && isTauriRuntime()) await clearChatMessages(activeCase.id, "argument");
+      setChatMessages([]);
+    } catch (err) { onNotify(`Unable to clear conversation: ${String(err)}`); }
+    finally { setClearingChat(false); }
   }
 
   async function handleRunCrag(e: React.FormEvent) {
@@ -547,7 +571,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
 
   async function handleRunWebSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!webQuery.trim() || localPiiError || webBusy || matchingBusy) {
+    if (!webQuery.trim() || localPiiError || webBusy || matchingBusy || searchHistoryLoading) {
       return;
     }
     if (!isTauriRuntime()) {
@@ -616,7 +640,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }
 
   async function handleMatchCasePrecedents() {
-    if (localPiiError) {
+    if (localPiiError || matchingBusy || webBusy || searchHistoryLoading) {
       return;
     }
     if (!isTauriRuntime()) {
@@ -647,7 +671,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
     }
   }
 
-  async function handleInspectPrecedent(hit: RankedPrecedentHit, idx: number) {
+  async function handleInspectPrecedent(hit: RankedPrecedentHit) {
     if (!isTauriRuntime()) {
       return;
     }
@@ -660,8 +684,8 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
         activeCase?.id ?? null,
       );
       setWebHits((prev) =>
-        prev.map((item, i) =>
-          i === idx
+        prev.map((item) =>
+          item.url === hit.url
             ? {
               ...item,
               court_level: analysis.court_level,
@@ -796,7 +820,8 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                   type="button"
                   className="btn btn-ghost"
                   style={{ fontSize: "11.5px", padding: "4px 8px" }}
-                  onClick={() => setChatMessages([])}
+                  onClick={() => void handleClearConversation()}
+                  disabled={cragBusy || historyLoading || clearingChat}
                   title="Clear conversation"
                 >
                   <RotateCcw size={13} />
@@ -828,6 +853,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                         className="btn btn-secondary"
                         style={{ fontSize: "12px", padding: "8px 12px", whiteSpace: "normal", textAlign: "left", justifyContent: "flex-start" }}
                         onClick={() => void sendChatPrompt(prompt)}
+                        disabled={cragBusy || historyLoading || clearingChat}
                       >
                         {prompt}
                       </button>
@@ -1057,7 +1083,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                     <span>Auto-search precedents</span>
                   </label>
                 </div>
-                <button type="submit" className="btn btn-primary" disabled={cragBusy || !cragQuery.trim()}>
+                <button type="submit" className="btn btn-primary" disabled={cragBusy || historyLoading || clearingChat || !cragQuery.trim()}>
                   <Send size={15} />
                   <span>{cragBusy ? "Preparing..." : "Prepare Argument"}</span>
                 </button>
@@ -1391,7 +1417,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                         <button
                           type="submit"
                           className="btn btn-primary"
-                          disabled={webBusy || matchingBusy || !webQuery.trim() || Boolean(localPiiError)}
+                          disabled={searchHistoryLoading || webBusy || matchingBusy || !webQuery.trim() || Boolean(localPiiError)}
                         >
                           {webBusy ? "Searching..." : "Search"}
                         </button>
@@ -1399,7 +1425,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                           type="button"
                           className="btn btn-secondary"
                           style={{ borderColor: "var(--gold-dark)", color: "var(--navy)" }}
-                          disabled={matchingBusy || webBusy || Boolean(localPiiError)}
+                          disabled={searchHistoryLoading || matchingBusy || webBusy || Boolean(localPiiError)}
                           onClick={() => void handleMatchCasePrecedents()}
                           title="Extract case statutes and rank historical SC, High Court, and District Court judgments by relevance"
                         >
@@ -1613,7 +1639,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
                                       className="btn btn-secondary"
                                       style={{ padding: "3px 8px", fontSize: "11px" }}
                                       disabled={inspecting || !isTauriRuntime()}
-                                      onClick={() => void handleInspectPrecedent(hit, idx)}
+                                      onClick={() => void handleInspectPrecedent(hit)}
                                     >
                                       <FileSearch size={12} />
                                       <span>{inspecting ? "Reading..." : "Read Ratio"}</span>

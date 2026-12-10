@@ -73,3 +73,16 @@ Base commit tested: `91121a89c1fa1e244785601dcb1faf2a9d253912` (`Redesign legal 
 
 - Created `updates.md` documenting all session queries, fixes, builds, device verification, and full regression results.
 - Committed and pushed `src/components/DraftingStudioView.tsx`, `src/styles/theme.css`, and `updates.md` to `origin/main`.
+
+
+---
+
+## Follow-up UI and interaction fixes (2026-12-10)
+
+Based on the three visual polish findings in Query 4 and the subsequent mobile, scrolling, chat and colour feedback:
+
+- Reworked the drafting toolbar, constrained pane widths and corrected the fields resizer track index. At widths up to 1350px the drafting workspace uses selectable Templates / Fields / Preview panes instead of squeezing three panes together.
+- Revised viewport and scroll ownership, mobile navigation placement, case file layouts and document search; fixed competing quick-jump bars and assistant overlay positioning.
+- Updated Argument Prep and Draft Assistant chat contrast, bounded scroll areas, automatic thread scrolling, busy state handling and IME-safe submission. Isolated matter-specific views and made clearing argument history use the existing persistent clear command. Case-law result inspection now matches the URL rather than a changing result index.
+- Replaced the previous sapphire palette with a restrained mineral teal, graphite and mist palette in native and web clients, preserving system/light/dark modes and white document pages.
+- Verification status: source-level review only. No new desktop/Android build, live screenshots or full regression tests were performed for these changes. The results above refer to the earlier tested commit. Recheck at 320/360/390/430px mobile widths and 720/900/1200/1440px desktop widths, including keyboard open, long chat messages, switching matters, clearing persisted history, resizing panes, template selection, free edit, preview, export and both colour modes.

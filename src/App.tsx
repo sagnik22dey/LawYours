@@ -628,9 +628,10 @@ export function App() {
 
           {phase === "draft" && (
             <DraftingStudioView
+              key={activeCase?.id ?? "no-matter"}
               activeCase={activeCase}
               drafts={drafts}
-              initialDraft={draftToOpen}
+              initialDraft={draftToOpen?.case_id === activeCase?.id ? draftToOpen : null}
               googleAuth={googleAuth}
               planTier={planTier}
               guestTrialActive={Boolean(guestToken)}
@@ -646,7 +647,7 @@ export function App() {
           )}
 
           {phase === "research" && (
-            <ArgumentPrepView activeCase={activeCase} onNotify={notify} />
+            <ArgumentPrepView key={activeCase?.id ?? "no-matter"} activeCase={activeCase} onNotify={notify} />
           )}
 
           {phase === "engine" && (
