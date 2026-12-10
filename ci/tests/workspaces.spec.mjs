@@ -71,6 +71,16 @@ for (const viewport of viewports) {
       await fit(page);
       await page.getByRole("button", { name: "Preview", exact: true }).click();
       await expect(page.locator(".draft-paper")).toContainText("Synthetic legal draft.");
+      const scroll = await page.locator(".draft-paper").evaluate(paper => {
+        const candidates = [paper.closest(".paper-well"), paper.closest(".workspace-scroll")].filter(Boolean);
+        const region = candidates.find(el => el.scrollHeight > el.clientHeight + 5);
+        if (!region) return false;
+        region.scrollTop = region.scrollHeight;
+        const moved = region.scrollTop > 0;
+        region.scrollTop = 0;
+        return moved;
+      });
+      expect(scroll, "long draft preview can scroll").toBe(true);
       await fit(page);
       await capture(page, info, "drafting");
       await page.getByRole("button", { name: "Toggle Draft Assistant" }).click();
