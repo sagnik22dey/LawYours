@@ -42,18 +42,18 @@ export function ConsentGateModal({ open, onAccept }: ConsentGateModalProps) {
         <div
           className="card-header"
           style={{
-            background: "linear-gradient(135deg, var(--navy) 0%, var(--navy-deep) 100%)",
-            color: "#ffffff",
+            background: "var(--glass-bg-strong)",
+            color: "var(--ink)",
             borderBottom: "2px solid var(--gold)",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <img src={logoUrl} alt="LawYours emblem" style={{ width: "38px", height: "38px", borderRadius: "8px" }} />
             <div>
-              <h2 style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "20px", color: "#ffffff" }}>
+              <h2 style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "20px", color: "var(--ink)" }}>
                 Welcome to LawYours — Data &amp; Privacy Consent
               </h2>
-              <div style={{ fontSize: "12px", color: "rgba(243, 240, 234, 0.78)", marginTop: "2px" }}>
+              <div style={{ fontSize: "12px", color: "var(--ink-muted)", marginTop: "2px" }}>
                 DPDP Act 2023 &amp; GDPR Compliance Verification
               </div>
             </div>
@@ -99,7 +99,7 @@ export function ConsentGateModal({ open, onAccept }: ConsentGateModalProps) {
               padding: "12px 14px",
               borderRadius: "8px",
               border: "1px solid var(--border-strong)",
-              background: checked ? "rgba(21, 128, 61, 0.07)" : "#ffffff",
+              background: checked ? "var(--emerald-tint)" : "var(--bg-vellum)",
               cursor: "pointer",
               fontSize: "13px",
               lineHeight: 1.45,
