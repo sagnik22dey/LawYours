@@ -99,17 +99,19 @@ export function PrivacyDataView({
     setBusy(true);
     try {
       if (nextGrant) {
-        await recordConsentPurpose(purpose);
         if (purpose === "drive_backup") {
           await recordDriveConsent();
+        } else {
+          await recordConsentPurpose(purpose);
         }
-        onNotify("DPDP consent recorded.");
+        onNotify("Consent recorded.");
       } else {
-        await withdrawConsentPurpose(purpose);
         if (purpose === "drive_backup") {
           await withdrawDriveConsent();
+        } else {
+          await withdrawConsentPurpose(purpose);
         }
-        onNotify("DPDP consent withdrawn.");
+        onNotify("Consent withdrawn.");
       }
       await onRefreshSyncState();
     } catch (err) {
@@ -243,7 +245,13 @@ export function PrivacyDataView({
         `Sync complete (${syncKb} KB): ${report.pushed_cases} pushed, ${report.pulled_cases} pulled, ${report.published_drive_files} Drive folder file(s) updated${calMsg}.`,
       );
     } catch (err) {
-      onNotify(`Sync failed: ${String(err)}`);
+      const msg = String(err);
+      if (msg.includes("session expired")) {
+        await onRefreshSyncState();
+        onNotify(`${msg} — open Google Sign-In above to reconnect.`);
+      } else {
+        onNotify(`Sync failed: ${msg}`);
+      }
     } finally {
       setSyncBusy(false);
     }
@@ -289,7 +297,7 @@ export function PrivacyDataView({
             <ShieldCheck size={20} style={{ color: "var(--emerald)" }} />
             <h3 className="card-title">Privacy &amp; Compliance Overview</h3>
           </div>
-          <span className="badge badge-emerald">DPDP Act 2023 &amp; GDPR</span>
+          <span className="badge badge-emerald">On-device by default</span>
         </div>
         <div className="card-body" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
           <div style={{ padding: "14px", borderRadius: "8px", background: "var(--bg-parchment)", border: "1px solid var(--border)" }}>
@@ -443,7 +451,7 @@ export function PrivacyDataView({
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <CheckCircle size={18} color="var(--navy)" />
-            <h3 className="card-title">Granular DPDP Act Consents (Sec. 6 &amp; 7)</h3>
+            <h3 className="card-title">Granular Data Consents</h3>
           </div>
           <span className="badge badge-amber">Opt-In Controls</span>
         </div>
@@ -504,10 +512,12 @@ export function PrivacyDataView({
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">Sync &amp; OAuth Audit Log</h3>
-            <span className="badge badge-navy">{syncSettings.audit_logs.length} events</span>
+            <span className="badge badge-navy">
+              {Math.min(syncSettings.audit_logs.length, 7)} of {syncSettings.audit_logs.length} recent
+            </span>
           </div>
-          <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12px" }}>
+          <div className="card-body">
+            <div className="retention-row">
               <span style={{ color: "var(--navy)" }}>Keep logs for:</span>
               {[7, 15, 30].map((d) => (
                 <button
@@ -523,63 +533,66 @@ export function PrivacyDataView({
               <button
                 type="button"
                 className="btn btn-secondary"
-                style={{ fontSize: "12px", marginLeft: "auto" }}
+                style={{ marginLeft: "auto" }}
                 disabled={busy}
                 onClick={() => handleDeleteAuditOlderThan(syncSettings.audit_retention_days)}
               >
                 <Trash2 size={13} /> Delete older than {syncSettings.audit_retention_days} days
               </button>
             </div>
-            {syncSettings.audit_logs.length === 0 && (
-              <p className="mono-meta" style={{ padding: "6px 2px" }}>No audit events recorded yet.</p>
-            )}
-            {syncSettings.audit_logs.map((log) => (
-              <div
-                key={log.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: "10px",
-                  fontSize: "12px",
-                  padding: "6px 10px",
-                  borderRadius: "6px",
-                  background: "var(--bg-parchment)",
-                }}
-              >
-                <span>
-                  <strong style={{ textTransform: "uppercase", color: "var(--navy)" }}>{log.sync_type}</strong>:{" "}
-                  {log.summary}
-                </span>
-                <span className="mono-meta" style={{ flexShrink: 0 }}>{log.created_at}</span>
+            {syncSettings.audit_logs.length === 0 ? (
+              <p className="mono-meta">No audit events recorded yet.</p>
+            ) : (
+              <div className="audit-log-scroll">
+                {syncSettings.audit_logs.slice(0, 7).map((log) => (
+                  <div key={log.id} className="audit-log-row">
+                    <span>
+                      <span className="audit-log-kind">{log.sync_type}</span>
+                      {log.summary}
+                    </span>
+                    <span className="mono-meta" style={{ flexShrink: 0 }}>{log.created_at}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}
 
-      <div className="card" style={{ borderColor: "#fca5a5" }}>
-        <div className="card-header" style={{ background: "#fef2f2" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+      <div className="card erasure-card">
+        <div className="card-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)" }}>
             <Trash2 size={18} style={{ color: "var(--crimson)" }} />
-            <h3 className="card-title" style={{ color: "var(--crimson)" }}>Right to Erasure (DPDP §13 &amp; GDPR Art. 17)</h3>
+            <h3 className="card-title" style={{ color: "var(--crimson)" }}>Right to Erasure</h3>
           </div>
           <span className="badge badge-crimson">Irreversible</span>
         </div>
-        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div className="card-body">
           <p style={{ fontSize: "13px", color: "var(--ink-muted)", margin: 0, lineHeight: 1.6 }}>
-            Permanently erase all matters, indexed excerpts, saved drafts, hearing schedules, extracted ledger facts, generated briefs, API settings, and consent records stored in LawYours.
+            You can withdraw everything LawYours holds about your matters at any time. Local data is wiped from this
+            device; encrypted cloud data is wiped from your own Google Drive. Neither can be recovered afterwards.
           </p>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+          <ul className="impact-list">
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Matters, documents &amp; indexed excerpts</li>
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Saved drafts and their version history</li>
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Hearing schedule &amp; ledger facts</li>
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Generated case briefs</li>
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Consent records &amp; app settings</li>
+            <li><AlertTriangle size={13} color="var(--crimson)" /> Sync audit log</li>
+          </ul>
+
+          <div className="erasure-actions">
             {googleAuth?.connected && (
               <button
                 type="button"
                 className="btn btn-secondary"
                 disabled={busy}
                 onClick={handleWipeRemote}
+                title="Delete LawYours' encrypted files from your Google Drive only. Local data is kept."
               >
-                <Trash2 size={14} />
-                <span>Wipe Encrypted Drive Sync Data</span>
+                <Cloud size={14} />
+                <span>Wipe Cloud Sync Data</span>
               </button>
             )}
             {!eraseConfirm && (
@@ -595,19 +608,20 @@ export function PrivacyDataView({
           </div>
 
           {eraseConfirm && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "14px", borderRadius: "8px", background: "#fef2f2", border: "1px solid #fca5a5" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600, color: "#7f1d1d", display: "flex", alignItems: "center", gap: "6px" }}>
+            <div className="erasure-danger-zone">
+              <label htmlFor="erase-confirm">
                 <AlertTriangle size={15} />
-                <span>Type <code>ERASE MY DATA</code> to confirm permanent deletion:</span>
+                <span>Type <code>ERASE MY DATA</code> to confirm permanent deletion from this device:</span>
               </label>
               <input
+                id="erase-confirm"
                 className="input-field"
                 value={eraseText}
                 onChange={(e) => setEraseText(e.target.value)}
                 placeholder="ERASE MY DATA"
-                style={{ borderColor: "#ef4444" }}
+                autoComplete="off"
               />
-              <div style={{ display: "flex", gap: "10px" }}>
+              <div className="erasure-confirm-row">
                 <button
                   type="button"
                   className="btn btn-danger"

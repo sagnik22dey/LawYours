@@ -134,23 +134,89 @@ fn is_body_justify_candidate(line: &str) -> bool {
         && !trimmed.contains("_____")
 }
 
-/// Writes plain text suitable for e-filing portal pasting.
+/// Inline character styling carried by draft markers: **bold**, *italic*, __underline__, ==highlight==.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct InlineStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub highlight: bool,
+}
+
+const MARKER_RE: &str = r"(\*\*[^*]+\*\*)|(==[^=]+==)|(__[^_]+__)|(\*[^*\s][^*]*\*)";
+
+fn marker_regex() -> regex::Regex {
+    regex::Regex::new(MARKER_RE).expect("marker regex is valid")
+}
+
+/// Splits one draft line into styled segments. An unbalanced marker is emitted literally so the
+/// document never loses text.
+pub fn parse_marker_runs(line: &str) -> Vec<(String, InlineStyle)> {
+    let re = marker_regex();
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    for caps in re.captures_iter(line) {
+        let whole = caps.get(0).expect("group 0 always present");
+        if whole.start() > cursor {
+            out.push((line[cursor..whole.start()].to_string(), InlineStyle::default()));
+        }
+        let raw = whole.as_str();
+        let (style, trim) = if raw.starts_with("**") {
+            (InlineStyle { bold: true, ..InlineStyle::default() }, 2)
+        } else if raw.starts_with("==") {
+            (InlineStyle { highlight: true, ..InlineStyle::default() }, 2)
+        } else if raw.starts_with("__") {
+            (InlineStyle { underline: true, ..InlineStyle::default() }, 2)
+        } else {
+            (InlineStyle { italic: true, ..InlineStyle::default() }, 1)
+        };
+        out.push((raw[trim..raw.len() - trim].to_string(), style));
+        cursor = whole.end();
+    }
+    if cursor < line.len() {
+        out.push((line[cursor..].to_string(), InlineStyle::default()));
+    }
+    if out.is_empty() {
+        out.push((line.to_string(), InlineStyle::default()));
+    }
+    out
+}
+
+/// Removes formatting markers, leaving surrounding text and {{placeholders}} intact.
+pub fn strip_markers(text: &str) -> String {
+    let re = marker_regex();
+    re.replace_all(text, |caps: &regex::Captures| {
+        let raw = caps.get(0).unwrap().as_str();
+        let trim = if raw.starts_with("*") && !raw.starts_with("**") { 1 } else { 2 };
+        raw[trim..raw.len() - trim].to_string()
+    })
+    .to_string()
+}
+
+/// Writes plain text suitable for e-filing portal pasting, with formatting markers removed.
 pub fn export_txt(content: &str, target: &Path) -> Result<ExportResult, ExportError> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(target, content)?;
+    let body = content.lines().map(strip_markers).collect::<Vec<_>>().join("\n");
+    std::fs::write(target, body)?;
     Ok(ExportResult {
         path: target.to_string_lossy().into(),
         format: "txt".into(),
     })
 }
 
-/// Writes a court-formatted .docx document in Calibri with 1.25-inch margins, centered 15pt headers, and 12pt bold headings.
-pub fn export_docx(content: &str, target: &Path) -> Result<ExportResult, ExportError> {
+/// Writes a court-formatted .docx document in Calibri with 1.25-inch margins, centered headers,
+/// and inline **bold** / *italic* / __underline__ / ==highlight== runs from draft markers.
+/// `base_pt` is the body text size in points (headers render 3pt larger).
+pub fn export_docx(content: &str, target: &Path, base_pt: u32) -> Result<ExportResult, ExportError> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let base = base_pt.clamp(8, 20);
+    let body_hp = (base as usize) * 2;
+    let head_hp = (base as usize + 3) * 2;
+
     let margins = PageMargin {
         top: 1800,
         left: 1800,
@@ -166,64 +232,49 @@ pub fn export_docx(content: &str, target: &Path) -> Result<ExportResult, ExportE
         let para_text = raw_para.trim_end();
         if para_text.trim().is_empty() {
             doc = doc.add_paragraph(
-                Paragraph::new().add_run(
-                    Run::new()
-                        .add_text("")
-                        .fonts(calibri_fonts())
-                        .size(24),
-                ),
+                Paragraph::new().add_run(Run::new().add_text("").fonts(calibri_fonts()).size(body_hp)),
             );
             continue;
         }
 
-        let clean_text = para_text.replace("**", "");
-        if is_centered_court_header(&clean_text, idx) {
-            let run = Run::new()
-                .add_text(&clean_text)
-                .fonts(calibri_fonts())
-                .size(30)
-                .bold();
-            let p = Paragraph::new().add_run(run).align(AlignmentType::Center);
-            doc = doc.add_paragraph(p);
-        } else if is_centered_versus(&clean_text) {
-            let run = Run::new()
-                .add_text(&clean_text)
-                .fonts(calibri_fonts())
-                .size(24)
-                .bold();
-            let p = Paragraph::new().add_run(run).align(AlignmentType::Center);
-            doc = doc.add_paragraph(p);
-        } else if is_bold_subheader_or_case_line(&clean_text) {
-            let run = Run::new()
-                .add_text(&clean_text)
-                .fonts(calibri_fonts())
-                .size(24)
-                .bold();
-            let p = Paragraph::new().add_run(run).align(AlignmentType::Left);
-            doc = doc.add_paragraph(p);
-        } else {
-            let mut p = Paragraph::new();
-            if para_text.contains("**") {
-                for (seg_idx, seg) in para_text.split("**").enumerate() {
-                    if seg.is_empty() {
-                        continue;
-                    }
-                    let mut run = Run::new().add_text(seg).fonts(calibri_fonts()).size(24);
-                    if seg_idx % 2 == 1 {
-                        run = run.bold();
-                    }
-                    p = p.add_run(run);
-                }
-            } else {
-                p = p.add_run(Run::new().add_text(&clean_text).fonts(calibri_fonts()).size(24));
+        let plain = strip_markers(para_text);
+        let forced_bold = is_centered_court_header(&plain, idx)
+            || is_centered_versus(&plain)
+            || is_bold_subheader_or_case_line(&plain);
+        let size_hp = if is_centered_court_header(&plain, idx) { head_hp } else { body_hp };
+
+        let mut p = Paragraph::new();
+        for (seg, style) in parse_marker_runs(para_text) {
+            if seg.is_empty() {
+                continue;
             }
-            let align = if is_body_justify_candidate(&clean_text) {
-                AlignmentType::Both
-            } else {
-                AlignmentType::Left
-            };
-            doc = doc.add_paragraph(p.align(align));
+            let mut run = Run::new()
+                .add_text(&seg)
+                .fonts(calibri_fonts())
+                .size(size_hp);
+            if style.bold || forced_bold {
+                run = run.bold();
+            }
+            if style.italic {
+                run = run.italic();
+            }
+            if style.underline {
+                run = run.underline("single");
+            }
+            if style.highlight {
+                run = run.highlight("yellow");
+            }
+            p = p.add_run(run);
         }
+
+        let align = if is_centered_court_header(&plain, idx) || is_centered_versus(&plain) {
+            AlignmentType::Center
+        } else if is_body_justify_candidate(&plain) {
+            AlignmentType::Both
+        } else {
+            AlignmentType::Left
+        };
+        doc = doc.add_paragraph(p.align(align));
     }
 
     let file = std::fs::File::create(target)?;
@@ -236,15 +287,112 @@ pub fn export_docx(content: &str, target: &Path) -> Result<ExportResult, ExportE
     })
 }
 
-/// Writes a valid multi-page PDF 1.4 document with generous margins and bold court headings.
-pub fn export_pdf(content: &str, target: &Path) -> Result<ExportResult, ExportError> {
+/// Helvetica advance widths for ASCII 32..=126, in 1/1000 em (Adobe standard metrics).
+const HELV_WIDTHS: [f64; 95] = [
+    278.0, 278.0, 355.0, 556.0, 556.0, 889.0, 667.0, 191.0, 333.0, 333.0, 389.0, 584.0, 278.0, 333.0,
+    278.0, 278.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 278.0, 278.0,
+    584.0, 584.0, 584.0, 556.0, 1015.0, 667.0, 667.0, 722.0, 722.0, 667.0, 611.0, 778.0, 722.0, 278.0,
+    500.0, 667.0, 556.0, 833.0, 722.0, 778.0, 667.0, 778.0, 722.0, 667.0, 611.0, 722.0, 667.0, 944.0,
+    667.0, 667.0, 611.0, 278.0, 278.0, 278.0, 469.0, 556.0, 333.0, 556.0, 611.0, 556.0, 611.0, 556.0,
+    278.0, 611.0, 611.0, 222.0, 222.0, 556.0, 222.0, 889.0, 611.0, 611.0, 611.0, 611.0, 389.0, 556.0,
+    278.0, 611.0, 556.0, 778.0, 556.0, 556.0, 500.0, 280.0, 278.0, 280.0, 584.0,
+];
+
+fn run_width(text: &str, size: f64) -> f64 {
+    text.chars()
+        .map(|c| {
+            let idx = (c as u32).checked_sub(32);
+            match idx {
+                Some(i) if (i as usize) < HELV_WIDTHS.len() => HELV_WIDTHS[i as usize],
+                _ => 556.0,
+            }
+        })
+        .sum::<f64>()
+        * size
+        / 1000.0
+}
+
+fn pdf_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)")
+}
+
+/// One typeset atom: a word plus the styling that applies to it.
+struct PdfWord {
+    text: String,
+    style: InlineStyle,
+    forced_bold: bool,
+}
+
+impl PdfWord {
+    fn font(&self) -> &'static str {
+        match (self.style.bold || self.forced_bold, self.style.italic) {
+            (true, true) => "F4",
+            (true, false) => "F2",
+            (false, true) => "F3",
+            (false, false) => "F1",
+        }
+    }
+    fn width(&self, size: f64) -> f64 {
+        run_width(&self.text, size)
+    }
+}
+
+/// Writes a multi-page A4 PDF honouring draft markers: **bold**, *italic*, __underline__ and
+/// ==highlight== are rendered as real styled runs.
+pub fn export_pdf(content: &str, target: &Path, base_pt: u32) -> Result<ExportResult, ExportError> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let clean_content = content.replace("**", "");
-    let wrapped = wrap_lines(&clean_content, 72);
-    let lines_per_page = 42;
-    let total_pages = wrapped.len().div_ceil(lines_per_page).max(1);
+    let base = base_pt.clamp(8, 20) as f64;
+    let head_size = base + 3.0;
+    let leading = (base * 1.5).round().max(12.0);
+    let page_w = 595.0;
+    let page_h = 842.0;
+    let margin = 90.0;
+    let usable = page_w - margin * 2.0;
+    let top_y = page_h - margin;
+    let lines_per_page = ((page_h - margin * 2.0) / leading).floor() as usize;
+
+    let mut physical: Vec<(Vec<PdfWord>, bool, f64)> = Vec::new();
+
+    for (idx, raw_line) in content.split('\n').enumerate() {
+        let plain = strip_markers(raw_line.trim_end());
+        let is_head = is_centered_court_header(&plain, idx);
+        let is_versus = is_centered_versus(&plain);
+        let forced_bold = is_head || is_versus || is_bold_subheader_or_case_line(&plain);
+        let size = if is_head { head_size } else { base };
+
+        if plain.trim().is_empty() {
+            physical.push((Vec::new(), is_head || is_versus, size));
+            continue;
+        }
+
+        let mut words: Vec<PdfWord> = Vec::new();
+        for (seg, style) in parse_marker_runs(raw_line.trim_end()) {
+            for w in seg.split_whitespace() {
+                words.push(PdfWord { text: w.to_string(), style, forced_bold });
+            }
+        }
+
+        let mut cur: Vec<PdfWord> = Vec::new();
+        let mut cur_w = 0.0;
+        for word in words {
+            let ww = word.width(size);
+            let space = if cur.is_empty() { 0.0 } else { run_width(" ", size) };
+            if !cur.is_empty() && cur_w + space + ww > usable {
+                physical.push((std::mem::take(&mut cur), is_head || is_versus, size));
+                cur_w = 0.0;
+            }
+            if !cur.is_empty() {
+                cur_w += run_width(" ", size);
+            }
+            cur.push(word);
+            cur_w += ww;
+        }
+        physical.push((std::mem::take(&mut cur), is_head || is_versus, size));
+    }
+
+    let total_pages = physical.len().div_ceil(lines_per_page).max(1);
     let mut objects: Vec<String> = Vec::new();
     let mut page_ids: Vec<usize> = Vec::new();
 
@@ -252,57 +400,67 @@ pub fn export_pdf(content: &str, target: &Path) -> Result<ExportResult, ExportEr
     objects.push(String::new());
     objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string());
     objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_string());
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>".to_string());
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique >>".to_string());
+    let font_refs = "<< /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>";
 
     for p in 0..total_pages {
         let page_obj_id = objects.len() + 1;
         let content_obj_id = page_obj_id + 1;
         page_ids.push(page_obj_id);
 
-        let mut stream = String::from("BT\n/F1 11 Tf\n90 752 Td\n15 TL\n");
-        for (idx, line) in wrapped
+        let mut stream = String::new();
+        for (row, (line_words, centered, size)) in physical
             .iter()
             .skip(p * lines_per_page)
             .take(lines_per_page)
             .enumerate()
         {
-            let global_idx = p * lines_per_page + idx;
-            let is_header = is_centered_court_header(line, global_idx);
-            let is_bold = is_header || is_bold_subheader_or_case_line(line) || is_centered_versus(line);
-            let esc = line
-                .replace('\\', "\\\\")
-                .replace('(', "\\(")
-                .replace(')', "\\)");
-            if idx > 0 {
-                stream.push_str("T*\n");
+            let y = top_y - (row as f64) * leading;
+            if line_words.is_empty() {
+                continue;
             }
-            if is_header {
-                stream.push_str("/F2 13 Tf\n");
-            } else if is_bold {
-                stream.push_str("/F2 11 Tf\n");
-            } else {
-                stream.push_str("/F1 11 Tf\n");
+
+            let line_w: f64 = line_words.iter().map(|w| w.width(*size)).sum::<f64>()
+                + run_width(" ", *size) * (line_words.len() - 1) as f64;
+            let mut x = if *centered { (page_w - line_w) / 2.0 } else { margin };
+
+            for (wi, word) in line_words.iter().enumerate() {
+                let ww = word.width(*size);
+                if word.style.highlight {
+                    stream.push_str(&format!(
+                        "1 0.92 0.40 rg\n{x:.2} {:.2} {ww:.2} {:.2} re f\n",
+                        y - size * 0.28,
+                        size * 1.18
+                    ));
+                }
+                stream.push_str(&format!(
+                    "BT\n/{} {:.1} Tf\n{x:.2} {y:.2} Td\n({}) Tj\nET\n",
+                    word.font(),
+                    size,
+                    pdf_escape(&word.text)
+                ));
+                if word.style.underline {
+                    stream.push_str(&format!(
+                        "0 0 0 rg\n{x:.2} {:.2} {ww:.2} 0.6 re f\n",
+                        y - size * 0.22
+                    ));
+                }
+                x += ww;
+                if wi + 1 < line_words.len() {
+                    x += run_width(" ", *size);
+                }
             }
-            stream.push_str(&format!("({}) Tj\n", esc));
         }
-        stream.push_str("ET");
 
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
-            content_obj_id
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font {font_refs} >> /Contents {content_obj_id} 0 R >>"
         ));
-        objects.push(format!(
-            "<< /Length {} >>\nstream\n{}\nendstream",
-            stream.len(),
-            stream
-        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{}\nendstream", stream.len(), stream));
     }
 
-    let kids = page_ids
-        .iter()
-        .map(|id| format!("{id} 0 R"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids, total_pages);
+    let kids = page_ids.iter().map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ");
+    objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {total_pages} >>");
 
     let mut pdf = String::from("%PDF-1.4\n");
     let mut offsets: Vec<usize> = Vec::with_capacity(objects.len());
@@ -328,32 +486,6 @@ pub fn export_pdf(content: &str, target: &Path) -> Result<ExportResult, ExportEr
     })
 }
 
-fn wrap_lines(content: &str, max_chars: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for raw_line in content.split('\n') {
-        let line = raw_line.trim_end();
-        if line.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        for word in line.split_whitespace() {
-            if !current.is_empty() && current.len() + word.len() + 1 > max_chars {
-                out.push(current);
-                current = String::new();
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-        if !current.is_empty() {
-            out.push(current);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,7 +496,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lawyours_docx_test_{}", std::process::id()));
         let target = dir.join("bail_test.docx");
         let sample = "IN THE COURT OF THE DISTRICT AND SESSIONS JUDGE AT {{district}}\nAnticipatory Bail Application No. 123\nIN THE MATTER OF:\nAnup Rana vs State\n1. That the Applicant seeks bail.";
-        let res = export_docx(sample, &target).unwrap();
+        let res = export_docx(sample, &target, 12).unwrap();
         assert_eq!(res.format, "docx");
         let file = std::fs::File::open(&target).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -377,6 +509,102 @@ mod tests {
         assert!(doc_xml.contains("Calibri"));
         assert!(doc_xml.contains("w:sz w:val=\"30\""));
         assert!(doc_xml.contains("w:pgMar"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn docx_renders_inline_markers_as_real_runs() {
+        let dir = std::env::temp_dir().join(format!("lawyours_marker_test_{}", std::process::id()));
+        let target = dir.join("markers.docx");
+        let sample = "The applicant was **detained illegally** and *misled* by __the investigating officer__ under ==section 438 CrPC==.";
+        export_docx(sample, &target, 12).unwrap();
+        let file = std::fs::File::open(&target).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+
+        assert!(xml.contains("<w:b />"), "bold run missing");
+        assert!(xml.contains("<w:i />"), "italic run missing");
+        assert!(xml.contains(r#"<w:u w:val="single" />"#), "underline run missing");
+        assert!(xml.contains(r#"<w:highlight w:val="yellow" />"#), "highlight run missing");
+        assert!(xml.contains(r#"w:w="11906" w:h="16838""#), "page is not A4 (11906x16838 twips)");
+        assert!(!xml.contains("**"), "raw bold marker leaked into the document");
+        assert!(!xml.contains("=="), "raw highlight marker leaked into the document");
+        assert!(!xml.contains("__"), "raw underline marker leaked into the document");
+        assert!(xml.contains("detained illegally"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn base_font_size_changes_docx_run_sizes() {
+        let dir = std::env::temp_dir().join(format!("lawyours_size_test_{}", std::process::id()));
+        let target = dir.join("size14.docx");
+        export_docx("That the applicant seeks bail.", &target, 14).unwrap();
+        let file = std::fs::File::open(&target).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert!(xml.contains("w:sz w:val=\"28\""), "14pt body should serialise as 28 half-points");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_marker_runs_splits_styled_segments() {
+        let runs = parse_marker_runs("plain **bold** *ital* __under__ ==high== tail");
+        let text: String = runs.iter().map(|(t, _)| t.clone()).collect();
+        assert_eq!(text, "plain bold ital under high tail");
+        assert!(runs.iter().any(|(t, s)| t == "bold" && s.bold));
+        assert!(runs.iter().any(|(t, s)| t == "ital" && s.italic));
+        assert!(runs.iter().any(|(t, s)| t == "under" && s.underline));
+        assert!(runs.iter().any(|(t, s)| t == "high" && s.highlight));
+        assert!(runs.iter().any(|(t, s)| t == "plain " && !s.bold && !s.italic && !s.underline && !s.highlight));
+        assert!(runs.iter().any(|(t, s)| t == " tail" && !s.bold));
+    }
+
+    #[test]
+    fn unbalanced_marker_is_emitted_literally_without_losing_text() {
+        let runs = parse_marker_runs("broken **bold tail");
+        let joined: String = runs.iter().map(|(t, _)| t.clone()).collect();
+        assert_eq!(joined, "broken **bold tail");
+    }
+
+    #[test]
+    fn strip_markers_keeps_placeholders_and_drops_syntax() {
+        assert_eq!(strip_markers("a **b** c *d* e __f__ g ==h=="), "a b c d e f g h");
+        assert_eq!(strip_markers("filed at {{place}} **today**"), "filed at {{place}} today");
+    }
+
+    #[test]
+    fn txt_export_has_no_markers() {
+        let dir = std::env::temp_dir().join(format!("lawyours_txt_test_{}", std::process::id()));
+        let target = dir.join("out.txt");
+        export_txt("The **applicant** was *present*.\nNext line {{place}}.", &target).unwrap();
+        let body = std::fs::read_to_string(&target).unwrap();
+        assert_eq!(body, "The applicant was present.\nNext line {{place}}.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_export_is_well_formed_and_contains_styled_text() {
+        let dir = std::env::temp_dir().join(format!("lawyours_pdf_test_{}", std::process::id()));
+        let target = dir.join("out.pdf");
+        let long = format!(
+            "IN THE HIGH COURT OF DELHI\nVersus\n{}",
+            "That the **petitioner** most respectfully submits to this Hon'ble Court the ==grounds== set out below in detail. ".repeat(30)
+        );
+        let res = export_pdf(&long, &target, 12).unwrap();
+        assert_eq!(res.format, "pdf");
+        let bytes = std::fs::read(&target).unwrap();
+        let head = String::from_utf8_lossy(&bytes[..8.min(bytes.len())]).to_string();
+        assert!(head.starts_with("%PDF-1."), "bad pdf header: {head}");
+        let body = String::from_utf8_lossy(&bytes).to_string();
+        assert!(body.contains("%%EOF"), "missing EOF marker");
+        assert!(body.contains("startxref"), "missing xref pointer");
+        assert!(body.contains("/Helvetica-BoldOblique") || body.contains("/F4"), "italic font not registered");
+        assert!(body.contains("petitioner"));
+        assert!(!body.contains("**"), "raw marker leaked into PDF");
+        let pages = body.matches("/Type /Page ").count();
+        assert!(pages >= 2, "expected multi-page flow, got {pages}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

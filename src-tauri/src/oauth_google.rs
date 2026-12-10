@@ -16,6 +16,9 @@ const GOOGLE_REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
 
 const DEFAULT_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events";
 
+/// Refresh this many seconds before the access token actually expires.
+const ACCESS_TOKEN_MARGIN_SECS: u64 = 300;
+
 #[derive(Debug, thiserror::Error)]
 pub enum OAuthError {
     #[error("google oauth client id is not configured")]
@@ -28,6 +31,8 @@ pub enum OAuthError {
     Timeout,
     #[error("oauth authorization failed: {0}")]
     AuthFailed(String),
+    #[error("Google session expired — sign in with Google again in Privacy & Sync")]
+    TokenExpired,
     #[error("http error: {0}")]
     Http(String),
     #[error("io error: {0}")]
@@ -475,9 +480,24 @@ pub async fn ensure_valid_access_token(
     cfg: GoogleOAuthConfig,
 ) -> Result<(String, Option<GoogleTokenBundle>), OAuthError> {
     let now = now_epoch();
-    if !bundle.access_token.is_empty() && bundle.expires_at_epoch > now + 60 {
+    if !bundle.access_token.is_empty() && bundle.expires_at_epoch > now + ACCESS_TOKEN_MARGIN_SECS {
         return Ok((bundle.access_token, None));
     }
+    refresh_access_token(bundle, cfg).await.map(|(t, b)| (t, Some(b)))
+}
+
+/// Refreshes the access token unconditionally, used after a 401 from Google.
+pub async fn force_refresh_access_token(
+    bundle: GoogleTokenBundle,
+    cfg: GoogleOAuthConfig,
+) -> Result<(String, GoogleTokenBundle), OAuthError> {
+    refresh_access_token(bundle, cfg).await
+}
+
+async fn refresh_access_token(
+    bundle: GoogleTokenBundle,
+    cfg: GoogleOAuthConfig,
+) -> Result<(String, GoogleTokenBundle), OAuthError> {
     if bundle.refresh_token.trim().is_empty() {
         return Err(OAuthError::NotSignedIn);
     }
@@ -510,6 +530,10 @@ pub async fn ensure_valid_access_token(
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.map_err(|e| OAuthError::Http(e.to_string()))?;
     if !status.is_success() {
+        let code = body["error"].as_str().unwrap_or_default();
+        if code == "invalid_grant" {
+            return Err(OAuthError::TokenExpired);
+        }
         let msg = body["error_description"]
             .as_str()
             .or_else(|| body["error"].as_str())
@@ -522,7 +546,7 @@ pub async fn ensure_valid_access_token(
     let mut updated = bundle;
     updated.access_token = new_access.clone();
     updated.expires_at_epoch = now_epoch() + expires_in;
-    Ok((new_access, Some(updated)))
+    Ok((new_access, updated))
 }
 
 /// Reads the stored token bundle or returns NotSignedIn.
@@ -530,6 +554,12 @@ pub fn require_token_bundle(conn: &Connection) -> Result<(GoogleTokenBundle, Goo
     let bundle = load_token_bundle(conn).ok_or(OAuthError::NotSignedIn)?;
     let cfg = load_oauth_config(conn);
     Ok((bundle, cfg))
+}
+
+/// Removes a dead token bundle so the UI stops reporting a stale signed-in state.
+pub fn clear_token_bundle(conn: &Connection) -> Result<(), OAuthError> {
+    ledger::set_setting(conn, "google_oauth_tokens", "")?;
+    Ok(())
 }
 
 /// Revokes Google OAuth tokens remotely and clears local credentials.

@@ -1706,6 +1706,7 @@ mod tests {
                 field_values_json: "{}".into(),
                 status: Some("draft".into()),
                 exported_vault_path: None,
+                base_pt: None,
             },
         )
         .unwrap();

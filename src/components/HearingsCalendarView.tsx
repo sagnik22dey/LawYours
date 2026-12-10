@@ -635,7 +635,7 @@ export function HearingsCalendarView({
         </div>
         <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           {calMode === "month" && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: "4px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: "3px" }}>
               {WEEKDAY_LABELS.map((w) => (
                 <div key={w} className="mono-meta" style={{ textAlign: "center", fontWeight: 700, padding: "4px 0" }}>
                   {w}
@@ -656,8 +656,8 @@ export function HearingsCalendarView({
                       setSelectedDate(iso);
                     }}
                     style={{
-                      minHeight: "72px",
-                      padding: "4px 5px",
+                      minHeight: "54px",
+                      padding: "3px 5px",
                       textAlign: "left",
                       fontSize: "11px",
                       cursor: "pointer",
@@ -853,8 +853,8 @@ export function HearingsCalendarView({
           visibleEvents.map((ev) => {
             const badge = daysBadge(ev.event_date);
             return (
-              <article key={ev.id} className="card">
-                <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <article key={ev.id} className="card event-compact">
+                <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "4px" }}>

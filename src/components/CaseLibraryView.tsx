@@ -132,25 +132,36 @@ export function CaseLibraryView({
     [documents],
   );
 
+  const folderOf = (d: DocumentRecord) =>
+    CASE_FOLDERS.some((f) => f.id === d.folder_category) ? d.folder_category : "other";
+
   const folderCounts = useMemo(() => {
     const counts: Record<string, number> = { all: documents.length };
     for (const f of CASE_FOLDERS) {
       counts[f.id] = 0;
     }
     for (const d of documents) {
-      const key = CASE_FOLDERS.some((f) => f.id === d.folder_category)
-        ? d.folder_category
-        : "other";
+      const key = folderOf(d);
       counts[key] = (counts[key] ?? 0) + 1;
     }
     return counts;
   }, [documents]);
 
+  const filledFolders = useMemo(
+    () => CASE_FOLDERS.filter((f) => (folderCounts[f.id] ?? 0) > 0),
+    [folderCounts],
+  );
+
+  const emptyFolders = useMemo(
+    () => CASE_FOLDERS.filter((f) => (folderCounts[f.id] ?? 0) === 0),
+    [folderCounts],
+  );
+
   const filteredDocs = useMemo(() => {
     if (folderFilter === "all") {
       return documents;
     }
-    return documents.filter((d) => (d.folder_category || "other") === folderFilter);
+    return documents.filter((d) => folderOf(d) === folderFilter);
   }, [documents, folderFilter]);
 
   const alertDocs = useMemo(
@@ -558,7 +569,7 @@ export function CaseLibraryView({
           <span>All Folders</span>
           <span className="filter-pill-count">{folderCounts.all ?? 0}</span>
         </button>
-        {CASE_FOLDERS.map((f) => (
+        {filledFolders.map((f) => (
           <button
             key={f.id}
             type="button"
@@ -571,6 +582,33 @@ export function CaseLibraryView({
             <span className="filter-pill-count">{folderCounts[f.id] ?? 0}</span>
           </button>
         ))}
+        {(folderCounts.other ?? 0) > 0 && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={folderFilter === "other"}
+            className={`filter-pill ${folderFilter === "other" ? "active" : ""}`}
+            onClick={() => setFolderFilter("other")}
+          >
+            <span>Other</span>
+            <span className="filter-pill-count">{folderCounts.other ?? 0}</span>
+          </button>
+        )}
+        {emptyFolders.length > 0 && (
+          <select
+            className="select-field folder-jump"
+            aria-label="Jump to an empty folder"
+            value={emptyFolders.some((f) => f.id === folderFilter) ? folderFilter : ""}
+            onChange={(e) => setFolderFilter(e.target.value)}
+          >
+            <option value="">Empty folders…</option>
+            {emptyFolders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label} (0)
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 2px" }}>

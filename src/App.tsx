@@ -313,7 +313,7 @@ export function App() {
   async function handleAcceptAppConsent() {
     const status = await acceptAppConsent();
     setAppConsent(status);
-    notify("Privacy consent recorded under DPDP Act 2023.");
+    notify("Privacy consent recorded.");
   }
 
   async function handleCreateCase(name: string, notes: string) {
@@ -569,7 +569,13 @@ export function App() {
           </div>
         </header>
 
-        <main className="workspace-scroll">
+        <main
+          className={
+            phase === "draft" || phase === "research"
+              ? "workspace-scroll workspace-fixed"
+              : "workspace-scroll"
+          }
+        >
           {(phase === "library" || phase === "ledger" || phase === "brief") && (
             <CaseLibraryView
               viewMode={phase === "ledger" ? "ledger" : phase === "brief" ? "brief" : "files"}

@@ -98,7 +98,10 @@ pub async fn call_managed_ai_with_auth(
 ) -> Result<(String, String), String> {
     let (access_token, _) = oauth_google::ensure_valid_access_token(bundle.clone(), oauth_cfg.clone())
         .await
-        .map_err(|e| format!("Sign in with Google in Privacy & Sync to use Managed AI: {e}"))?;
+        .map_err(|e| match e {
+            oauth_google::OAuthError::TokenExpired => e.to_string(),
+            other => format!("Sign in with Google in Privacy & Sync to use Managed AI: {other}"),
+        })?;
     call_managed_ai(&access_token, action_type, system_prompt, user_prompt).await
 }
 

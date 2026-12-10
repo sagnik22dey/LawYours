@@ -113,6 +113,7 @@ pub struct CaseDraftRecord {
     pub updated_at: String,
     pub updated_by_device: String,
     pub deleted_at: Option<String>,
+    pub base_pt: i64,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -126,6 +127,8 @@ pub struct SaveDraftInput {
     pub field_values_json: String,
     pub status: Option<String>,
     pub exported_vault_path: Option<String>,
+    #[serde(default)]
+    pub base_pt: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -306,7 +309,8 @@ CREATE TABLE IF NOT EXISTS case_drafts (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_by_device TEXT NOT NULL DEFAULT '',
-    deleted_at TEXT
+    deleted_at TEXT,
+    base_pt INTEGER NOT NULL DEFAULT 12
 );
 
 CREATE TABLE IF NOT EXISTS case_events (
@@ -411,7 +415,9 @@ CREATE TABLE IF NOT EXISTS embeddings (
 CREATE TABLE IF NOT EXISTS case_briefs (
     case_id INTEGER PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
     brief TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_by_device TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS case_chat_messages (
@@ -548,6 +554,9 @@ pub fn open(db_path: &Path) -> Result<Connection, LedgerError> {
     let _ = conn.execute_batch("ALTER TABLE documents ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;");
     let _ = conn.execute_batch("ALTER TABLE documents ADD COLUMN deleted_at TEXT;");
     let _ = conn.execute_batch("ALTER TABLE case_drafts ADD COLUMN exported_vault_path TEXT NOT NULL DEFAULT '';");
+    let _ = conn.execute_batch("ALTER TABLE case_briefs ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;");
+    let _ = conn.execute_batch("ALTER TABLE case_briefs ADD COLUMN updated_by_device TEXT NOT NULL DEFAULT '';");
+    let _ = conn.execute_batch("ALTER TABLE case_drafts ADD COLUMN base_pt INTEGER NOT NULL DEFAULT 12;");
     let _ = conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_cases_sync_id ON cases(sync_id);");
     let _ = conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_sync_id ON documents(sync_id);");
     backfill_sync_ids(&conn)?;
@@ -1155,6 +1164,7 @@ fn map_draft_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CaseDraftRecord> {
         updated_at: r.get(12)?,
         updated_by_device: r.get(13)?,
         deleted_at: r.get(14)?,
+        base_pt: r.get(15)?,
     })
 }
 
@@ -1183,7 +1193,8 @@ pub fn save_case_draft(conn: &Connection, input: &SaveDraftInput) -> Result<Case
              SET template_id = ?2, title = ?3, content = ?4, field_values_json = ?5,
                  status = ?6, version = version + 1,
                  exported_vault_path = CASE WHEN ?7 != '' THEN ?7 ELSE exported_vault_path END,
-                 updated_at = datetime('now'), updated_by_device = ?8, deleted_at = NULL
+                 updated_at = datetime('now'), updated_by_device = ?8, deleted_at = NULL,
+                 base_pt = COALESCE(?9, base_pt)
              WHERE id = ?1",
             params![
                 id,
@@ -1193,7 +1204,8 @@ pub fn save_case_draft(conn: &Connection, input: &SaveDraftInput) -> Result<Case
                 input.field_values_json,
                 status,
                 exported_path,
-                device_id
+                device_id,
+                input.base_pt
             ],
         )?;
         return get_case_draft(conn, id)?.ok_or_else(|| LedgerError::Path("draft not found".into()));
@@ -1207,9 +1219,9 @@ pub fn save_case_draft(conn: &Connection, input: &SaveDraftInput) -> Result<Case
     conn.execute(
         "INSERT INTO case_drafts(
             sync_id, case_id, template_id, title, content, field_values_json,
-            status, version, exported_vault_path, updated_at, updated_by_device
+            status, version, exported_vault_path, updated_at, updated_by_device, base_pt
          )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, datetime('now'), ?9)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, datetime('now'), ?9, COALESCE(?10, 12))",
         params![
             sync_id,
             input.case_id,
@@ -1219,7 +1231,8 @@ pub fn save_case_draft(conn: &Connection, input: &SaveDraftInput) -> Result<Case
             input.field_values_json,
             status,
             exported_path,
-            device_id
+            device_id,
+            input.base_pt
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -1231,7 +1244,7 @@ pub fn list_case_drafts(conn: &Connection, case_id: i64) -> Result<Vec<CaseDraft
     let mut stmt = conn.prepare(
         "SELECT id, sync_id, case_id, template_id, title, content, field_values_json,
                 status, version, conflict_of, exported_vault_path, created_at, updated_at,
-                updated_by_device, deleted_at
+                updated_by_device, deleted_at, base_pt
          FROM case_drafts
          WHERE case_id = ?1 AND deleted_at IS NULL
          ORDER BY updated_at DESC, id DESC",
@@ -1247,7 +1260,7 @@ pub fn get_case_draft(conn: &Connection, draft_id: i64) -> Result<Option<CaseDra
     let mut stmt = conn.prepare(
         "SELECT id, sync_id, case_id, template_id, title, content, field_values_json,
                 status, version, conflict_of, exported_vault_path, created_at, updated_at,
-                updated_by_device, deleted_at
+                updated_by_device, deleted_at, base_pt
          FROM case_drafts
          WHERE id = ?1 AND deleted_at IS NULL",
     )?;
@@ -1618,8 +1631,21 @@ pub fn list_consent_purposes(conn: &Connection) -> Result<Vec<ConsentPurposeReco
     Ok(out)
 }
 
-/// Appends an entry to the local sync audit log.
+/// Appends an entry to the local sync audit log, skipping an identical entry recorded within
+/// the last 10 minutes so routine token re-auths do not flood the log.
 pub fn append_sync_audit(conn: &Connection, sync_type: &str, summary: &str) -> Result<(), LedgerError> {
+    let recent = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sync_audit_log
+             WHERE sync_type = ?1 AND summary = ?2 AND created_at >= datetime('now', '-10 minutes')",
+            params![sync_type, summary],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0);
+    if recent > 0 {
+        return Ok(());
+    }
+
     let device_id = get_or_create_device_id(conn).unwrap_or_default();
     conn.execute(
         "INSERT INTO sync_audit_log(sync_type, summary, device_id) VALUES (?1, ?2, ?3)",
@@ -2159,6 +2185,7 @@ mod tests {
                 field_values_json: "{\"a\":\"1\"}".into(),
                 status: None,
                 exported_vault_path: None,
+                base_pt: None,
             },
         )
         .unwrap();
@@ -2176,6 +2203,7 @@ mod tests {
                 field_values_json: "{\"a\":\"2\"}".into(),
                 status: None,
                 exported_vault_path: None,
+                base_pt: None,
             },
         )
         .unwrap();
@@ -2264,6 +2292,7 @@ mod tests {
                 field_values_json: "{}".into(),
                 status: None,
                 exported_vault_path: None,
+                base_pt: None,
             },
         )
         .unwrap();

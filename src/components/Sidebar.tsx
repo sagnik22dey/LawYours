@@ -29,7 +29,7 @@ const NAV_ITEMS: { id: Phase; label: string; icon: typeof BookOpen }[] = [
   { id: "draft", label: "Drafting Studio", icon: FileEdit },
   { id: "research", label: "Argument Prep", icon: Scale },
   { id: "engine", label: "Plan & AI Access", icon: Cpu },
-  { id: "privacy", label: "Privacy & Sync (DPDP)", icon: ShieldCheck },
+  { id: "privacy", label: "Privacy & Sync", icon: ShieldCheck },
 ];
 
 /**
@@ -320,7 +320,7 @@ export function Sidebar({
 
           <div className="vault-note">
             <ShieldCheck size={14} color="#c9a24d" />
-            <span>ZDR Routing · DPDP Safe</span>
+            <span>ZDR Routing · On-device</span>
           </div>
         </div>
       </aside>

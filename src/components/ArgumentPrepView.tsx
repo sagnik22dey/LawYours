@@ -755,7 +755,7 @@ export function ArgumentPrepView({ activeCase, onNotify }: ArgumentPrepViewProps
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+    <div className="prep-root">
       <div className="mobile-segmented-tabs" role="tablist" aria-label="Argument Prep sections">
         <button
           type="button"

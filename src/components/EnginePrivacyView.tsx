@@ -12,7 +12,6 @@ import {
   Users,
   X,
 } from "lucide-react";
-import privacyShieldUrl from "../assets/privacy-shield.png";
 import {
   GoogleAuthStatus,
   SubscriptionOverviewResponse,
@@ -32,12 +31,46 @@ interface EnginePrivacyViewProps {
   onNotify: (msg: string) => void;
 }
 
-const PRIVACY_INVARIANTS = [
-  "Managed Zero Data Retention: prompts and case context are never stored after a reply is returned.",
-  "Zero User API Keys Needed: AI routing, updates, and billing quotas are managed for your chambers account.",
-  "Local Vault Privacy: source PDFs, DOCX files, and drafts stay encrypted on your device and in your personal Google Drive.",
-  "PII-Free Web Search Guardrail: precedent searches strip client names and private identifiers automatically.",
-  "Right to Erasure: every locally stored matter and consent record can be deleted at any time.",
+const PRIVACY_PILLARS = [
+  {
+    key: "ai",
+    title: "AI Requests",
+    caption: "What leaves this device",
+    items: [
+      "Managed Zero Data Retention — prompts and case context are discarded once the reply returns.",
+      "Precedent searches are stripped of client names and private identifiers before the query is sent.",
+      "No personal API key is needed; routing, quotas and billing sit on your chambers subscription.",
+    ],
+  },
+  {
+    key: "local",
+    title: "Local Storage",
+    caption: "Where your files live",
+    items: [
+      "Matters, ledger facts, drafts, hearings and briefs are stored in an on-device SQLite ledger.",
+      "Ingested source files are mirrored into your case Vault folder so search and export work offline.",
+      "Nothing is uploaded to LawYours' own servers — cloud backup only happens to your Google Drive, on your say-so.",
+    ],
+  },
+  {
+    key: "cloud",
+    title: "Cloud Backup",
+    caption: "Off-device, only if you allow it",
+    items: [
+      "Sync blobs are end-to-end encrypted with a passphrase only you hold; the server never sees plaintext.",
+      "Visible Drive uploads carry only your own generated exports, never raw client documents.",
+      "Every purpose is opt-in and can be withdrawn here at any time.",
+    ],
+  },
+  {
+    key: "rights",
+    title: "Your Rights",
+    caption: "Control you keep",
+    items: [
+      "Right to erasure: wipe every local record, and the encrypted cloud copy, from Privacy & Sync.",
+      "A sync and OAuth audit log records what left the device and when, retained on your schedule.",
+    ],
+  },
 ];
 
 function UsageBar({ label, used, limit }: { label: string; used: number; limit: number }) {
@@ -461,27 +494,36 @@ export function EnginePrivacyView({
 
       <section className="card">
         <div className="card-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)" }}>
             <ShieldCheck size={18} color="var(--emerald)" />
-            <h3 className="card-title">Privacy &amp; Compliance Architecture</h3>
+            <h3 className="card-title">How LawYours Handles Your Data</h3>
           </div>
-          <span className="badge badge-emerald">DPDP &amp; GDPR Safe</span>
+          <span className="badge badge-emerald">On-device first</span>
         </div>
 
-        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", padding: "12px", background: "var(--bg-parchment)", borderRadius: "8px", border: "1px solid var(--border)" }}>
-            <img src={privacyShieldUrl} alt="LawYours Privacy Seal" style={{ width: "56px", height: "56px", objectFit: "contain" }} />
-            <div style={{ fontSize: "13px", lineHeight: 1.5, color: "var(--ink)" }}>
-              <strong>Attorney-Client Privilege by Design:</strong> every AI request enforces strict Zero Data Retention, and precedent searches are stripped of client identifiers before they leave the device.
-            </div>
-          </div>
+        <div className="card-body">
+          <p className="pillar-lede">
+            Attorney-client privilege is enforced by architecture, not by promise. Every AI call is Zero Data Retention,
+            every search is de-identified before it leaves the device, and every cloud byte is encrypted under a
+            passphrase only you hold.
+          </p>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            {PRIVACY_INVARIANTS.map((item) => (
-              <div key={item} style={{ display: "flex", alignItems: "flex-start", gap: "9px", fontSize: "13px", lineHeight: 1.5 }}>
-                <CheckCircle2 size={16} color="var(--emerald)" style={{ flexShrink: 0, marginTop: "2px" }} />
-                <span>{item}</span>
-              </div>
+          <div className="pillar-grid">
+            {PRIVACY_PILLARS.map((pillar) => (
+              <article key={pillar.key} className="pillar">
+                <header className="pillar-head">
+                  <h4 className="pillar-title">{pillar.title}</h4>
+                  <span className="pillar-caption">{pillar.caption}</span>
+                </header>
+                <ul className="pillar-list">
+                  {pillar.items.map((item) => (
+                    <li key={item}>
+                      <CheckCircle2 size={15} color="var(--emerald)" aria-hidden="true" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
             ))}
           </div>
         </div>

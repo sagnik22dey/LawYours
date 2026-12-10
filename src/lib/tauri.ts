@@ -475,6 +475,7 @@ export interface CaseDraftRecord {
   updated_at: string;
   updated_by_device: string;
   deleted_at: string | null;
+  base_pt: number;
 }
 
 export interface SaveDraftInput {
@@ -487,6 +488,7 @@ export interface SaveDraftInput {
   field_values_json: string;
   status?: string | null;
   exported_vault_path?: string | null;
+  base_pt?: number | null;
 }
 
 export type CaseEventType = "hearing" | "argument" | "filing" | "evidence" | "conference";
@@ -1316,6 +1318,7 @@ export async function exportWithDialog(
   content: string,
   format: "docx" | "pdf" | "txt",
   suggestedName: string,
+  basePt = 12,
 ): Promise<ExportResult | null> {
   if (!isTauriRuntime()) {
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
@@ -1336,7 +1339,7 @@ export async function exportWithDialog(
   if (!targetPath) {
     return null;
   }
-  return callTauri<ExportResult>("export_document", { content, format, targetPath });
+  return callTauri<ExportResult>("export_document", { content, format, targetPath, basePt });
 }
 
 /**
@@ -1654,6 +1657,7 @@ export async function saveDraftExportToVault(
   title: string,
   content: string,
   format: "docx" | "pdf" | "txt",
+  basePt = 12,
 ): Promise<string> {
   return callTauri<string>("save_draft_export_to_vault", {
     caseId,
@@ -1661,6 +1665,7 @@ export async function saveDraftExportToVault(
     title,
     content,
     format,
+    basePt,
   });
 }
 

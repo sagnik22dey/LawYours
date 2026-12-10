@@ -1,26 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Bold,
   Check,
   CheckCheck,
   CloudUpload,
   Copy,
   Download,
+  Eye,
   FilePlus2,
   FileText,
   FolderCheck,
   Hash,
+  Highlighter,
   History,
+  Italic,
   Lock,
+  Maximize2,
   MessageCircle,
   Mic,
   MicOff,
+  Minimize2,
+  Plus,
   RotateCcw,
   Save,
   Send,
   Sparkles,
   SpellCheck2,
   Trash2,
+  Underline,
   Undo2,
   X,
 } from "lucide-react";
@@ -55,6 +63,14 @@ import {
   VoiceSessionHandle,
   startHybridVoiceCapture,
 } from "../lib/voice";
+import {
+  MARKER_ORDER,
+  MARKERS,
+  MarkerKind,
+  docStats,
+  splitRichSegments,
+  toggleMarker,
+} from "../lib/richtext";
 
 interface DraftingStudioViewProps {
   activeCase: CaseRecord | null;
@@ -87,95 +103,74 @@ const CATEGORY_LABELS: Record<string, string> = {
 /** Templates a guest trial may use; every other template is locked behind a paid plan. */
 const TRIAL_TEMPLATE_IDS = ["bail_438", "affidavit"];
 
-function isPreviewCenteredHeader(line: string, idx: number): boolean {
-  const upper = line.trim().toUpperCase();
-  if (!upper) {
-    return false;
-  }
-  if (
-    idx <= 2 &&
-    (upper.startsWith("IN THE COURT OF") ||
-      upper.startsWith("IN THE HON'BLE") ||
-      upper.startsWith("IN THE SUPREME COURT") ||
-      upper.startsWith("IN THE HIGH COURT") ||
-      upper.startsWith("BEFORE THE") ||
-      upper.startsWith("BEFORE:") ||
-      upper.endsWith("JURISDICTION") ||
-      upper.startsWith("DEMAND NOTICE UNDER") ||
-      upper === "LEGAL NOTICE" ||
-      upper === "NON-DISCLOSURE AGREEMENT" ||
-      upper === "(BILATERAL / MUTUAL)" ||
-      upper === "SERVICE AGREEMENT" ||
-      upper === "LEAVE AND LICENSE AGREEMENT" ||
-      upper === "LEASE DEED" ||
-      upper === "EMPLOYMENT CONTRACT" ||
-      upper === "PARTNERSHIP DEED" ||
-      upper === "SALE DEED" ||
-      upper === "GIFT DEED" ||
-      upper === "MEMORANDUM OF UNDERSTANDING" ||
-      upper === "LAST WILL AND TESTAMENT" ||
-      upper === "INDEMNITY BOND" ||
-      upper === "MEMO OF APPEARANCE" ||
-      upper === "AFFIDAVIT" ||
-      upper === "VAKALATNAMA" ||
-      upper === "CONSENT LETTER")
-  ) {
-    return true;
-  }
-  return false;
+const DEFAULT_TEMPLATE_ID = "bail_438";
+
+interface DraftLine {
+  lineNo: number;
+  text: string;
+  isBlank: boolean;
+  center: boolean;
+  isTitle: boolean;
+  isHeading: boolean;
+  isBold: boolean;
+  isJustify: boolean;
+  isPrayer: boolean;
+  section: string;
 }
 
-function isPreviewBoldLine(line: string): boolean {
-  const lower = line.trim().toLowerCase();
-  const prefixes = [
-    "anticipatory bail application no.",
-    "bail application no.",
-    "criminal miscellaneous petition no.",
-    "criminal revision no.",
-    "criminal appeal no.",
-    "complaint case no.",
-    "matrimonial suit no.",
-    "misc. case no.",
-    "maintenance case no.",
-    "writ petition",
-    "special leave petition",
-    "title suit no.",
-    "execution petition no.",
-    "consumer complaint no.",
-    "caveat petition no.",
-    "application no.",
-    "case no.",
-    "in the matter of",
-    "prayer:",
-    "verification",
-    "affidavit:",
-    "schedule of property",
-    "recitals",
-    "terms and conditions",
-    "grounds of appeal:",
-    "grounds:",
-    "witnesses:",
-    "in witness whereof",
-  ];
-  return prefixes.some((p) => lower.startsWith(p));
+const COURT_HEADER_RE = /^(IN THE|(?:BEFORE|BEFORE:)|(?:HON'?BLE|HONORABLE)\s|SUPREME COURT|HIGH COURT|DISTRICT COURT|SESSIONS COURT|FAMILY COURT|CONSUMER DISPUTES|NATIONAL\s+HUMAN|ARBITRATION|LABOUR|TRIBUTAL)/i;
+const SECTION_HEADING_RE = /^(SECTION\s+[A-Z0-9]+|PART\s+[IVXLCDM0-9]+|CHAPTER\s+[A-Z0-9]+|RECITALS?[:.]?|CONSIDERED\s+IN|WHEREAS\s+IT\s+IS|GROUNDS?[:.]?|PRAYER[:.]?|VERIFICATION[:.]?|AFFIDAVIT[:.]?|SCHEDULE(?:\s+OF\s+PROPERTY)?[:.]?|TERMS\s+AND\s+CONDITIONS[:.]?|IN\s+WITNESS\s+WHEREOF|UNDERTAKING[:.]?|DECLARATION[:.]?|NOTICE\s+TO|MEMORANDUM\s+OF\s+APPEARANCE|INTERPLEADER)/i;
+const CASE_NUMBER_RE = /^(?:ANTICIPATORY\s+BAIL|BAIL|CRIMINAL\s+MISC(?:ELLANEOUS)?|CRIMINAL\s+REVISION|CRIMINAL\s+APPEAL|COMPLAINT|MATRIMONIAL\s+SUIT|MISC\.?|MAINTENANCE|WRIT\s+PETITION|SPECIAL\s+LEAVE|TITLE\s+SUIT|EXECUTION|CONSUMER|CAVEAT|ORIGINAL|O\.?M\.?|S\.?C\.?|L\.?A\.?|I\.?A\.?|C\.?C\.?|CMP|CS|SS|OA|WP)\b[^:\n]*\s*(NO\.?|NUMBER|No\.?)\b/i;
+const PARTY_LINE_RE = /^(?:IN\s+THE\s+MATTER\s+OF|BETWEEN\s+AND|AND\s+VERSUS|VERSUS|VS\.?|V\.?|APPELLANT|RESPONDENT|PETITIONER|ACCUSED|COMPLAINANT|DEFENDANT|PLAINTIFF|JUDGMENT\s+DEBTOR|DECREE\s+HOLDER)/i;
+const LABEL_FIELD_RE = /^(?:Date|Place|To,|Through,|From,|Address|Correspondence|S\.?No\.?|Name(?:s)?)\s*[:.)]/i;
+const NUMBERED_PARA_RE = /^\s*(?:\d+[.)]|[ivxlcdm]+[.)]|[a-z][.)]|(?:\(\d+\)))\s+/i;
+
+/** Classifies each draft line into a typographic role so the preview renders real document structure. */
+function classifyDraftLines(text: string): DraftLine[] {
+  const raw = text.split("\n");
+  let currentSection = "";
+  return raw.map((line, idx) => {
+    const lineNo = idx + 1;
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return {
+        lineNo, text: "", isBlank: true, center: false, isTitle: false, isHeading: false,
+        isBold: false, isJustify: false, isPrayer: false, section: currentSection,
+      };
+    }
+
+    const upper = trimmed.toUpperCase();
+    const sectionMatch = trimmed.match(SECTION_HEADING_RE);
+    if (sectionMatch) {
+      currentSection = sectionMatch[1].replace(/[:.]$/, "").toUpperCase();
+    }
+
+    const isCourtHeader = lineNo <= 12 && COURT_HEADER_RE.test(upper);
+    const isVersus = ["versus", "vs.", "vs", "v."].includes(upper.replace(/[.:/]/g, "").toLowerCase()) || upper === "VERSUS";
+    const isCaseNumber = CASE_NUMBER_RE.test(trimmed);
+    const isPartyLine = PARTY_LINE_RE.test(trimmed);
+    const isHeading = Boolean(sectionMatch) && trimmed.length <= 90;
+    const isPrayer = /^PRAYER\b/i.test(trimmed);
+    const isLabelField = LABEL_FIELD_RE.test(trimmed);
+    const isAllCapsShort = upper === trimmed && trimmed.length <= 64 && /[A-Z]{3}/.test(trimmed);
+    const center = isCourtHeader || isVersus || isAllCapsShort && lineNo <= 14;
+    const isTitle = center && (isCourtHeader || isAllCapsShort) && lineNo <= 8 && !isCaseNumber;
+    const isBold = isHeading || isCaseNumber || isPartyLine || isTitle || isLabelField || (isAllCapsShort && !center);
+    const isJustify = !center && !isHeading && !isCaseNumber && !isPartyLine && !isLabelField
+      && !NUMBERED_PARA_RE.test(line) && trimmed.length > 70;
+
+    return {
+      lineNo, text: line, isBlank: false, center, isTitle, isHeading, isBold, isJustify, isPrayer,
+      section: currentSection,
+    };
+  });
 }
 
 function renderTokensInLine(line: string) {
   return line.split(/(\{\{[a-zA-Z0-9_]+\}\})/g).map((part, i) => {
     if (part.startsWith("{{") && part.endsWith("}}")) {
       return (
-        <span
-          key={i}
-          style={{
-            background: "#fef3c7",
-            border: "1px solid #f59e0b",
-            borderRadius: "3px",
-            padding: "0 4px",
-            fontFamily: "var(--font-mono)",
-            fontSize: "13px",
-            color: "#92400e",
-          }}
-        >
+        <span key={i} className="draft-token">
           {part}
         </span>
       );
@@ -200,14 +195,16 @@ export function DraftingStudioView({
   onNotify,
 }: DraftingStudioViewProps) {
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string>("bail_438");
+  const [selectedId, setSelectedId] = useState<string | null>(DEFAULT_TEMPLATE_ID);
+  const [isBlankDraft, setIsBlankDraft] = useState(false);
   const [templateFilter, setTemplateFilter] = useState("");
   const [detail, setDetail] = useState<TemplateDetail | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [matchedFields, setMatchedFields] = useState<string[]>([]);
   const [customBody, setCustomBody] = useState<string | null>(null);
+  const [bodyEdited, setBodyEdited] = useState(false);
   const [previousBody, setPreviousBody] = useState<string | null>(null);
-  const [highlightMode, setHighlightMode] = useState(true);
+  const [studioView, setStudioView] = useState<"preview" | "edit">("preview");
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [selectedLineNumber, setSelectedLineNumber] = useState<number | null>(null);
   const [lastExportPath, setLastExportPath] = useState<string | null>(null);
@@ -240,6 +237,56 @@ export function DraftingStudioView({
   const [grammarPanelOpen, setGrammarPanelOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"templates" | "fields" | "preview">("templates");
   const voiceSessionRef = useRef<VoiceSessionHandle | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ which: "templates" | "fields"; startX: number; startW: number } | null>(null);
+  const [paneWidths, setPaneWidths] = useState<{ templates: number; fields: number } | null>(null);
+  const [activeResizer, setActiveResizer] = useState<"templates" | "fields" | null>(null);
+
+  function beginResize(e: React.PointerEvent<HTMLDivElement>, which: "templates" | "fields") {
+    const grid = gridRef.current;
+    if (!grid) {
+      return;
+    }
+    const tracks = getComputedStyle(grid).gridTemplateColumns.split(" ").map((v) => parseFloat(v) || 0);
+    dragRef.current = { which, startX: e.clientX, startW: tracks[which === "templates" ? 0 : 1] };
+    setActiveResizer(which);
+    document.body.classList.add("pane-resizing");
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function moveResize(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag) {
+      return;
+    }
+    const next = Math.min(560, Math.max(200, Math.round(drag.startW + (e.clientX - drag.startX))));
+    setPaneWidths((prev) => {
+      const base = prev ?? { templates: 270, fields: 330 };
+      return drag.which === "templates"
+        ? { ...base, templates: next }
+        : { ...base, fields: next };
+    });
+  }
+
+  function endResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (!dragRef.current) {
+      return;
+    }
+    dragRef.current = null;
+    setActiveResizer(null);
+    document.body.classList.remove("pane-resizing");
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  }
+
+  function nudgeResize(which: "templates" | "fields", delta: number) {
+    setPaneWidths((prev) => {
+      const base = prev ?? { templates: 270, fields: 330 };
+      const next = Math.min(560, Math.max(200, base[which] + delta));
+      return { ...base, [which]: next };
+    });
+  }
 
   const isTrialPlan = guestTrialActive || !planTier || planTier.toLowerCase() === "trial";
 
@@ -263,23 +310,37 @@ export function DraftingStudioView({
   }, [driveModalOpen]);
 
   useEffect(() => {
+    let cancelled = false;
     listTemplates().then((items) => {
+      if (cancelled) {
+        return;
+      }
       setTemplates(items);
-      if (items.length > 0 && !items.some((t) => t.id === selectedId)) {
+      if (items.length > 0 && selectedId !== null && !items.some((t) => t.id === selectedId)) {
         setSelectedId(items[0].id);
       }
     });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!selectedId) {
+      setDetail(null);
+      setMatchedFields([]);
       return;
     }
     if (!pendingLoadDraft || pendingLoadDraft.template_id !== selectedId) {
       setCustomBody(null);
       setPreviousBody(null);
     }
+    let cancelled = false;
     getTemplate(selectedId).then((tpl) => {
+      if (cancelled) {
+        return;
+      }
       setDetail(tpl);
       if (pendingLoadDraft && pendingLoadDraft.template_id === selectedId) {
         try {
@@ -302,6 +363,10 @@ export function DraftingStudioView({
       });
       setMatchedFields([]);
     });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, pendingLoadDraft]);
 
   function loadSavedDraft(dr: CaseDraftRecord) {
@@ -309,9 +374,16 @@ export function DraftingStudioView({
     setActiveDraftSyncId(dr.sync_id);
     setDraftTitle(dr.title);
     setDraftStatus((dr.status as "draft" | "finalized" | "filed") || "draft");
-    if (dr.template_id && dr.template_id !== selectedId) {
+    if (!dr.template_id) {
+      setIsBlankDraft(true);
+      setSelectedId(null);
+      setValues({});
+      setMatchedFields([]);
+      setCustomBody(dr.content);
+    } else if (dr.template_id !== selectedId) {
       setPendingLoadDraft(dr);
       setSelectedId(dr.template_id);
+      setIsBlankDraft(false);
     } else {
       try {
         const parsed = JSON.parse(dr.field_values_json || "{}") as Record<string, string>;
@@ -320,8 +392,9 @@ export function DraftingStudioView({
         setValues({});
       }
       setCustomBody(dr.content);
+      setIsBlankDraft(false);
     }
-    setHighlightMode(true);
+    setStudioView("preview");
     setMobileTab("preview");
     onNotify(`Loaded saved draft: ${dr.title} (v${dr.version})`);
   }
@@ -330,6 +403,36 @@ export function DraftingStudioView({
     setActiveDraftId(null);
     setActiveDraftSyncId(null);
     setPendingLoadDraft(null);
+    setIsBlankDraft(true);
+    setSelectedId(null);
+    setDetail(null);
+    setCustomBody("");
+    setPreviousBody(null);
+    setGrammarResult(null);
+    setGrammarPanelOpen(false);
+    setSelectedLineNumber(null);
+    setMatchedFields([]);
+    setValues({});
+    setTemplateFilter("");
+    setDraftTitle("");
+    setDraftStatus("draft");
+    setStudioView("edit");
+    setShowLineNumbers(true);
+    setVersionsOpen(false);
+    setVersions([]);
+    setLastExportPath(null);
+    setCopied(false);
+    setAssistantTurns([]);
+    setAssistantInput("");
+    setMobileTab("preview");
+    onNotify("Started a blank draft. Type it yourself, or use the Draft Assistant to write it.");
+  }
+
+  function startNewDraftFromTemplate(tplId: string) {
+    setActiveDraftId(null);
+    setActiveDraftSyncId(null);
+    setPendingLoadDraft(null);
+    setIsBlankDraft(false);
     setCustomBody(null);
     setPreviousBody(null);
     setGrammarResult(null);
@@ -337,9 +440,16 @@ export function DraftingStudioView({
     setSelectedLineNumber(null);
     setMatchedFields([]);
     setValues({});
-    setDraftTitle(detail?.title ?? "New Legal Draft");
+    setDraftTitle("");
     setDraftStatus("draft");
-    setHighlightMode(true);
+    setStudioView("preview");
+    setVersionsOpen(false);
+    setVersions([]);
+    setLastExportPath(null);
+    setAssistantTurns([]);
+    setMobileTab("fields");
+    setSelectedId(tplId);
+    onNotify("Loaded a fresh masked template. Fill the placeholder fields to build the draft.");
   }
 
   const filteredTemplates = useMemo(() => {
@@ -363,10 +473,7 @@ export function DraftingStudioView({
     return groups;
   }, [filteredTemplates]);
 
-  const renderedText = useMemo(() => {
-    if (customBody !== null) {
-      return customBody;
-    }
+  const derivedFromFields = useMemo(() => {
     if (!detail) {
       return "";
     }
@@ -377,7 +484,28 @@ export function DraftingStudioView({
       out = out.split(token).join(val ? val : token);
     }
     return out;
-  }, [customBody, detail, values]);
+  }, [detail, values]);
+
+  const renderedText = useMemo(() => {
+    if (isBlankDraft || bodyEdited) {
+      return customBody ?? "";
+    }
+    return derivedFromFields;
+  }, [isBlankDraft, bodyEdited, customBody, derivedFromFields]);
+
+  const draftLines = useMemo(() => classifyDraftLines(renderedText), [renderedText]);
+
+  function updateBody(text: string) {
+    setCustomBody(text);
+    setBodyEdited(true);
+  }
+
+  function reapplyFields() {
+    setCustomBody(null);
+    setBodyEdited(false);
+    setPreviousBody(null);
+    onNotify("Re-applied placeholder fields to the draft body.");
+  }
 
   async function handleAutoFill() {
     if (!activeCase || !detail) {
@@ -388,21 +516,89 @@ export function DraftingStudioView({
       setValues((prev) => ({ ...prev, ...res.values }));
       setMatchedFields(res.matched_fields);
       setCustomBody(null);
+      setBodyEdited(false);
       onNotify(`Auto-filled ${res.matched_fields.length} field(s) from case ledger.`);
     } catch (err) {
       onNotify(`Auto-fill failed: ${String(err)}`);
     }
   }
 
+  async function persistDraft(opts?: { status?: string; quiet?: boolean }): Promise<CaseDraftRecord | null> {
+    if (!activeCase || !isTauriRuntime()) {
+      return null;
+    }
+    if (!renderedText.trim()) {
+      if (!opts?.quiet) {
+        onNotify("Draft content cannot be empty — write or generate some text first.");
+      }
+      return null;
+    }
+    try {
+      const capError = await enforceTrialDraftCap();
+      if (capError) {
+        if (!opts?.quiet) {
+          onNotify(capError);
+        }
+        return null;
+      }
+      const effectiveTitle = draftTitle.trim() || detail?.title || "Untitled Draft";
+      const saved = await saveCaseDraft({
+        id: activeDraftId,
+        sync_id: activeDraftSyncId,
+        case_id: activeCase.id,
+        template_id: isBlankDraft ? "" : selectedId ?? "",
+        title: effectiveTitle,
+        content: renderedText,
+        field_values_json: JSON.stringify(values),
+        status: opts?.status ?? draftStatus,
+      });
+      setActiveDraftId(saved.id);
+      setActiveDraftSyncId(saved.sync_id);
+      if (opts?.status) {
+        setDraftStatus(opts?.status as "draft" | "finalized" | "filed");
+      }
+      await onRefreshDrafts();
+      return saved;
+    } catch (err) {
+      if (!opts?.quiet) {
+        onNotify(`Failed saving draft: ${String(err)}`);
+      }
+      return null;
+    }
+  }
+
+  async function handleSaveDraftToCase() {
+    if (!activeCase) {
+      onNotify("Select or create a case matter first.");
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const saved = await persistDraft();
+      if (saved) {
+        onNotify(`Saved "${saved.title}" (v${saved.version}) inside ${activeCase.name}.`);
+      }
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
   async function handleExport(format: "docx" | "pdf" | "txt") {
     if (!renderedText.trim()) {
+      onNotify("Draft is empty — nothing to export yet.");
       return;
     }
     try {
-      const res = await exportWithDialog(renderedText, format, selectedId);
+      if (activeCase && isTauriRuntime()) {
+        await persistDraft({ quiet: true });
+      }
+      const baseName = (draftTitle.trim() || detail?.title || selectedId || "lawyours-draft")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 60);
+      const res = await exportWithDialog(renderedText, format, baseName);
       if (res) {
         setLastExportPath(res.path);
-        onNotify(`Exported ${res.format.toUpperCase()} to ${res.path}`);
+        onNotify(`Exported ${res.format.toUpperCase()} to ${res.path}${activeCase ? " · draft auto-saved" : ""}`);
       }
     } catch (err) {
       onNotify(`Export failed: ${String(err)}`);
@@ -435,73 +631,30 @@ export function DraftingStudioView({
     }
   }
 
-  async function handleSaveDraftToCase() {
+  async function handleFileToCaseVault(format: "docx" | "pdf") {
     if (!activeCase) {
       onNotify("Select or create a case matter first.");
       return;
     }
     if (!renderedText.trim()) {
-      onNotify("Draft content cannot be empty.");
+      onNotify("Draft content cannot be empty — write or generate some text first.");
       return;
     }
     setSavingDraft(true);
     try {
-      const capError = await enforceTrialDraftCap();
-      if (capError) {
-        onNotify(capError);
+      const saved = await persistDraft({ status: "finalized" });
+      if (!saved) {
         return;
       }
-      const effectiveTitle = draftTitle.trim() || detail?.title || "Legal Draft";
-      const saved = await saveCaseDraft({
-        id: activeDraftId,
-        sync_id: activeDraftSyncId,
-        case_id: activeCase.id,
-        template_id: selectedId,
-        title: effectiveTitle,
-        content: renderedText,
-        field_values_json: JSON.stringify(values),
-        status: draftStatus,
-      });
-      setActiveDraftId(saved.id);
-      setActiveDraftSyncId(saved.sync_id);
-      await onRefreshDrafts();
-      onNotify(`Saved "${saved.title}" (v${saved.version}) inside ${activeCase.name}.`);
-    } catch (err) {
-      onNotify(`Failed saving draft: ${String(err)}`);
-    } finally {
-      setSavingDraft(false);
-    }
-  }
-
-  async function handleFileToCaseVault(format: "docx" | "pdf") {
-    if (!activeCase || !renderedText.trim()) {
-      return;
-    }
-    setSavingDraft(true);
-    try {
-      const effectiveTitle = draftTitle.trim() || detail?.title || selectedId;
-      const saved = await saveCaseDraft({
-        id: activeDraftId,
-        sync_id: activeDraftSyncId,
-        case_id: activeCase.id,
-        template_id: selectedId,
-        title: effectiveTitle,
-        content: renderedText,
-        field_values_json: JSON.stringify(values),
-        status: "finalized",
-      });
-      setActiveDraftId(saved.id);
-      setActiveDraftSyncId(saved.sync_id);
-      setDraftStatus("finalized");
       const vaultPath = await saveDraftExportToVault(
         activeCase.id,
         saved.id,
-        effectiveTitle,
+        saved.title,
         renderedText,
         format,
       );
       setLastExportPath(vaultPath);
-      await Promise.all([onRefreshDrafts(), onRefreshDocuments()]);
+      await onRefreshDocuments();
       onNotify(`Saved & indexed ${format.toUpperCase()} inside ${activeCase.name} vault.`);
     } catch (err) {
       onNotify(`Failed filing draft into vault: ${String(err)}`);
@@ -536,14 +689,14 @@ export function DraftingStudioView({
     }
     if (!driveConsentGranted) {
       onNotify(
-        "Drive backup requires your explicit consent. Open Privacy & Sync (DPDP) in the sidebar and grant consent first.",
+        "Drive backup requires your explicit consent. Open Privacy & Sync in the sidebar and grant consent first.",
       );
       setDriveModalOpen(false);
       return;
     }
     setDriveBusy(true);
     try {
-      const baseName = (draftTitle.trim() || selectedId).replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const baseName = (draftTitle.trim() || detail?.title || selectedId || "lawyours-draft").replace(/[^a-zA-Z0-9_-]+/g, "_");
       const ext = lastExportPath.toLowerCase().endsWith(".pdf") ? "pdf" : "docx";
       const res = await uploadGeneratedToDrive(
         lastExportPath,
@@ -581,11 +734,11 @@ export function DraftingStudioView({
       const res = await assistDraft(
         renderedText,
         prompt,
-        detail?.title ?? selectedId,
+        detail?.title ?? selectedId ?? "Blank Draft",
         activeCase?.id ?? null,
       );
       setPreviousBody(renderedText);
-      setCustomBody(res.updated_draft);
+      updateBody(res.updated_draft);
       setAssistantTurns((prev) => [
         ...prev,
         {
@@ -614,7 +767,7 @@ export function DraftingStudioView({
     if (previousBody === null) {
       return;
     }
-    setCustomBody(previousBody);
+    updateBody(previousBody);
     setPreviousBody(null);
     onNotify("Reverted last edit.");
   }
@@ -652,11 +805,11 @@ export function DraftingStudioView({
       setActiveDraftSyncId(restored.sync_id);
       setDraftTitle(restored.title);
       setDraftStatus((restored.status as "draft" | "finalized" | "filed") || "draft");
-      setCustomBody(restored.content);
+      updateBody(restored.content);
       setPreviousBody(null);
       setGrammarResult(null);
       setGrammarPanelOpen(false);
-      setHighlightMode(true);
+      setStudioView("preview");
       setVersions(await listDraftVersions(restored.id));
       await onRefreshDrafts();
       onNotify(`Restored version v${restored.version - 1}. A snapshot of your previous copy was kept.`);
@@ -703,8 +856,14 @@ export function DraftingStudioView({
   }
 
   function handleApplySingleGrammarFix(issue: GrammarIssue) {
-    if (!issue.suggestion || issue.category === "Placeholder") {
+    const markOnly =
+      issue.category === "Placeholder" ||
+      issue.category === "Unknown Term" ||
+      issue.category === "Punctuation" ||
+      issue.category === "Formatting";
+    if (!issue.suggestion || markOnly) {
       setSelectedLineNumber(issue.line_number);
+      setStudioView("preview");
       setAssistantOpen(true);
       setAssistantInput(`Replace line ${issue.line_number} with: `);
       return;
@@ -720,7 +879,7 @@ export function DraftingStudioView({
       : issue.suggestion;
     lines[idx] = nextLine;
     setPreviousBody(renderedText);
-    setCustomBody(lines.join("\n"));
+    updateBody(lines.join("\n"));
     setGrammarResult((prev) =>
       prev
         ? {
@@ -739,7 +898,7 @@ export function DraftingStudioView({
       return;
     }
     setPreviousBody(renderedText);
-    setCustomBody(grammarResult.corrected_draft);
+    updateBody(grammarResult.corrected_draft);
     setGrammarResult((prev) => (prev ? { ...prev, issues: [] } : null));
     onNotify("Applied proofread spelling & grammar corrections to draft.");
   }
@@ -778,69 +937,75 @@ export function DraftingStudioView({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-      <section className="card gold-top-accent">
-        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "12px 14px" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: 1, minWidth: "220px" }}>
-              <input
-                className="input-field"
-                aria-label="Draft title"
-                placeholder="Draft title inside case..."
-                value={draftTitle}
-                onChange={(e) => setDraftTitle(e.target.value)}
-                style={{ maxWidth: "320px" }}
-              />
-              <select
-                className="select-field"
-                aria-label="Draft status"
-                value={draftStatus}
-                onChange={(e) => setDraftStatus(e.target.value as "draft" | "finalized" | "filed")}
-                style={{ width: "auto" }}
-              >
-                <option value="draft">Draft</option>
-                <option value="finalized">Finalized</option>
-                <option value="filed">Filed in Court</option>
-              </select>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleSaveDraftToCase}
-                disabled={savingDraft || !activeCase || !isTauriRuntime()}
-              >
-                <Save size={14} />
-                <span>{savingDraft ? "Saving..." : activeDraftId ? "Update Draft in Case" : "Save Draft to Case"}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleFileToCaseVault("docx")}
-                disabled={savingDraft || !activeCase || !isTauriRuntime()}
-              >
-                <FolderCheck size={14} />
-                <span>File .DOCX to Vault</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={startNewDraft}
-              >
-                <FilePlus2 size={14} />
-                <span>New Draft</span>
-              </button>
-              <button
-                type="button"
-                className={`btn ${versionsOpen ? "btn-primary" : "btn-ghost"}`}
-                onClick={() => void toggleVersionsPanel()}
-                disabled={versionsBusy || !activeCase || !isTauriRuntime()}
-                title="View and restore previous saved copies of this draft"
-              >
-                <History size={14} />
-                <span>{versionsBusy ? "Loading..." : "History"}</span>
-              </button>
-            </div>
+    <div className="studio-root">
+      <section className="card studio-bar">
+        <div className="card-body" style={{ gap: "var(--sp-3)", padding: "var(--sp-3) var(--sp-4)" }}>
+          <div className="studio-bar-row">
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", flex: "1 1 260px", minWidth: "180px" }}>
+            <input
+              className="input-field"
+              aria-label="Draft title"
+              placeholder={isBlankDraft ? "Untitled blank draft..." : "Draft title inside case..."}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              style={{ maxWidth: "300px" }}
+            />
+            <select
+              className="select-field"
+              aria-label="Draft status"
+              value={draftStatus}
+              onChange={(e) => setDraftStatus(e.target.value as "draft" | "finalized" | "filed")}
+              style={{ width: "auto", flexShrink: 0 }}
+            >
+              <option value="draft">Draft</option>
+              <option value="finalized">Finalized</option>
+              <option value="filed">Filed in Court</option>
+            </select>
+            <span className={`studio-section-tag ${isBlankDraft ? "gold" : ""}`}>
+              {isBlankDraft ? "Blank draft" : detail?.title ?? "Loading template..."}
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleSaveDraftToCase()}
+              disabled={savingDraft || !activeCase || !isTauriRuntime() || !renderedText.trim()}
+              title={activeCase ? "" : "Select or create a case matter first"}
+            >
+              <Save size={14} />
+              <span>{savingDraft ? "Saving..." : "Save Draft"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void handleFileToCaseVault("docx")}
+              disabled={savingDraft || !activeCase || !isTauriRuntime() || !renderedText.trim()}
+              title="Save, write a .DOCX into the case Vault and index it for search"
+            >
+              <FolderCheck size={14} />
+              <span>File to Vault</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={startNewDraft}
+              title="Start a totally blank draft — type it yourself or dictate it"
+            >
+              <FilePlus2 size={14} />
+              <span>New Blank</span>
+            </button>
+            <button
+              type="button"
+              className={`btn ${versionsOpen ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => void toggleVersionsPanel()}
+              disabled={versionsBusy || !activeCase || !isTauriRuntime()}
+              title="View and restore previous saved copies of this draft"
+            >
+              <History size={14} />
+              <span>{versionsBusy ? "Loading..." : "History"}</span>
+            </button>
+          </div>
           </div>
 
           {versionsOpen && (
@@ -951,23 +1116,58 @@ export function DraftingStudioView({
         </button>
       </div>
 
-      <div className="drafting-grid">
-      <aside className={`card pane-scroll ${mobileTab === "templates" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
-        <div className="card-header" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 className="card-title" style={{ fontSize: "16px" }}>Masked Templates</h3>
+      <div
+        className="drafting-grid drafting-stage"
+        ref={gridRef}
+        style={
+          {
+            "--pane-templates": `${paneWidths?.templates ?? 270}px`,
+            "--pane-fields": `${paneWidths?.fields ?? 330}px`,
+          } as React.CSSProperties
+        }
+      >
+      <aside className={`drafting-pane ${mobileTab === "templates" ? "mobile-pane-active" : "mobile-pane-hidden"}`}>
+        <div className="drafting-pane-head">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--sp-2)" }}>
+            <h3 className="drafting-pane-title">
+              <span className="drafting-pane-step">1</span>
+              Masked Templates
+            </h3>
             <span className="badge badge-gold">{templates.length}</span>
+          </div>
+          <div style={{ display: "flex", gap: "var(--sp-2)" }}>
+            <button
+              type="button"
+              className={`btn ${isBlankDraft ? "btn-primary" : "btn-secondary"}`}
+              onClick={startNewDraft}
+              title="Start a totally blank draft"
+              style={{ flex: 1 }}
+            >
+              <FilePlus2 size={13} />
+              <span>Blank</span>
+            </button>
+            <button
+              type="button"
+              className={`btn ${!isBlankDraft && selectedId ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => startNewDraftFromTemplate(selectedId ?? DEFAULT_TEMPLATE_ID)}
+              title="Start from the selected masked template"
+              style={{ flex: 1 }}
+            >
+              <FileText size={13} />
+              <span>From template</span>
+            </button>
           </div>
           <input
             className="input-field"
             placeholder={`Filter ${templates.length} legal templates...`}
             value={templateFilter}
             onChange={(e) => setTemplateFilter(e.target.value)}
+            aria-label="Filter legal templates"
           />
         </div>
-        <div className="card-body" style={{ padding: "10px", display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div className="drafting-pane-body" style={{ gap: "var(--sp-3)" }}>
           {Object.entries(groupedTemplates).map(([cat, items]) => (
-            <div key={cat} style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div key={cat} style={{ display: "flex", flexDirection: "column", gap: "var(--sp-1)" }}>
               <div
                 style={{
                   fontSize: "10.5px",
@@ -981,12 +1181,13 @@ export function DraftingStudioView({
                 {CATEGORY_LABELS[cat] ?? cat}
               </div>
               {items.map((tpl) => {
-                const active = tpl.id === selectedId;
+                const active = !isBlankDraft && tpl.id === selectedId;
                 const locked = isTrialPlan && !TRIAL_TEMPLATE_IDS.includes(tpl.id);
                 return (
                   <button
                     key={tpl.id}
                     type="button"
+                    className={`drafting-template-item ${active ? "active" : ""} ${locked ? "locked" : ""}`}
                     onClick={() => {
                       if (locked) {
                         onNotify("Sign in and apply for a plan to use this template.");
@@ -995,24 +1196,8 @@ export function DraftingStudioView({
                       setSelectedId(tpl.id);
                     }}
                     aria-disabled={locked}
+                    aria-pressed={active}
                     title={locked ? "Sign in and apply for a plan to keep using" : tpl.title}
-                    style={{
-                      textAlign: "left",
-                      padding: "9px 10px",
-                      borderRadius: "4px",
-                      border: "1px solid",
-                      borderColor: active ? "var(--gold)" : "transparent",
-                      borderLeftWidth: active ? "3px" : "1px",
-                      background: active ? "#fbf6e9" : "transparent",
-                      color: locked ? "var(--ink-subtle)" : active ? "var(--navy)" : "var(--ink)",
-                      fontWeight: active ? 600 : 500,
-                      fontSize: "13px",
-                      cursor: locked ? "not-allowed" : "pointer",
-                      opacity: locked ? 0.6 : 1,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                    }}
                   >
                     <FileText
                       size={14}
@@ -1029,79 +1214,124 @@ export function DraftingStudioView({
         </div>
       </aside>
 
-      <section className={`card pane-scroll ${mobileTab === "fields" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
-        <div className="card-header">
-          <div>
-            <h3 className="card-title" style={{ fontSize: "16px" }}>Placeholder Fields</h3>
-            <div style={{ fontSize: "11.5px", color: "var(--ink-subtle)" }}>
-              Zero real client PII bundled in templates
-            </div>
+      <div
+        className={`pane-resizer ${activeResizer === "templates" ? "dragging" : ""}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize template list pane"
+        tabIndex={0}
+        onPointerDown={(e) => beginResize(e, "templates")}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") { e.preventDefault(); nudgeResize("templates", -16); }
+          if (e.key === "ArrowRight") { e.preventDefault(); nudgeResize("templates", 16); }
+        }}
+      />
+
+      <section className={`drafting-pane ${mobileTab === "fields" ? "mobile-pane-active" : "mobile-pane-hidden"}`}>
+        <div className="drafting-pane-head">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--sp-2)" }}>
+            <h3 className="drafting-pane-title">
+              <span className="drafting-pane-step">2</span>
+              Placeholder Fields
+            </h3>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void handleAutoFill()}
+              disabled={!activeCase || isBlankDraft || !detail}
+              title={isBlankDraft ? "Blank drafts have no placeholder fields — pick a template to use Auto-Fill" : "Fill fields from the case ledger"}
+            >
+              <Sparkles size={14} color="var(--gold-dark)" />
+              <span>Auto-Fill</span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: "6px 10px", fontSize: "12px" }}
-            onClick={handleAutoFill}
-            disabled={!activeCase}
-          >
-            <Sparkles size={14} color="var(--gold-dark)" />
-            <span>Auto-Fill</span>
-          </button>
+          <div style={{ fontSize: "11.5px", color: "var(--ink-subtle)" }}>
+            {isBlankDraft
+              ? "Blank draft — write it yourself or ask the Draft Assistant. Pick a template in section 1 for structured fields."
+              : "Zero real client PII bundled in templates"}
+          </div>
         </div>
 
-        <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div className="drafting-pane-body" style={{ gap: "var(--sp-3)" }}>
+          {bodyEdited && !isBlankDraft && (
+            <div className="field-conflict-note">
+              <AlertTriangle size={14} color="var(--amber)" style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                You have hand-edited the draft body, so field changes no longer rewrite it.
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={reapplyFields}>
+                Re-apply fields
+              </button>
+            </div>
+          )}
+
           {matchedFields.length > 0 && (
             <div className="badge badge-emerald" style={{ justifyContent: "center", padding: "6px 10px" }}>
               Auto-filled {matchedFields.length} field(s) from {activeCase?.name}
             </div>
           )}
 
-          {detail?.fields.map((f) => {
-            const isMatched = matchedFields.includes(f.key);
-            return (
-              <div key={f.key}>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "4px",
-                  }}
-                >
-                  <label
-                    htmlFor={`field-${f.key}`}
-                    style={{
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      textTransform: "capitalize",
-                      color: "var(--navy)",
-                    }}
-                  >
-                    {f.label}
-                  </label>
-                  <span className={isMatched ? "badge badge-emerald" : "badge badge-navy"} style={{ fontSize: "10px" }}>
-                    {isMatched ? "From Ledger" : "Manual"}
-                  </span>
+          {isBlankDraft ? (
+            <div className="draft-empty">
+              <FilePlus2 size={26} color="var(--ink-subtle)" />
+              <div>This draft is blank — there are no placeholder fields to fill.</div>
+            </div>
+          ) : (
+            detail?.fields.map((f) => {
+              const isMatched = matchedFields.includes(f.key);
+              return (
+                <div key={f.key} className="drafting-field-row">
+                  <div className="drafting-field-label">
+                    <label htmlFor={`field-${f.key}`}>{f.label}</label>
+                    <span className={isMatched ? "badge badge-emerald" : "badge badge-navy"} style={{ fontSize: "10px" }}>
+                      {isMatched ? "From Ledger" : "Manual"}
+                    </span>
+                  </div>
+                  <input
+                    id={`field-${f.key}`}
+                    className="drafting-field-input"
+                    placeholder={`Enter ${f.label}...`}
+                    value={values[f.key] ?? ""}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                  />
                 </div>
-                <input
-                  id={`field-${f.key}`}
-                  className="input-field"
-                  placeholder={`Enter ${f.label}...`}
-                  value={values[f.key] ?? ""}
-                  onChange={(e) => {
-                    setCustomBody(null);
-                    setValues((prev) => ({ ...prev, [f.key]: e.target.value }));
-                  }}
-                />
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </section>
 
-      <section className={`card pane-scroll ${mobileTab === "preview" ? "mobile-pane-active" : "mobile-pane-hidden"}`} style={{ display: "flex", flexDirection: "column" }}>
-        <div className="card-header" style={{ flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+      <div
+        className={`pane-resizer ${activeResizer === "fields" ? "dragging" : ""}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize placeholder fields pane"
+        tabIndex={0}
+        onPointerDown={(e) => beginResize(e, "fields")}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") { e.preventDefault(); nudgeResize("fields", -16); }
+          if (e.key === "ArrowRight") { e.preventDefault(); nudgeResize("fields", 16); }
+        }}
+      />
+
+      <section className={`drafting-pane ${mobileTab === "preview" ? "mobile-pane-active" : "mobile-pane-hidden"}`}>
+        <div className="drafting-pane-head">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <h3 className="drafting-pane-title">
+              <span className="drafting-pane-step">3</span>
+              Preview &amp; Export
+            </h3>
+            <span className="badge badge-navy" style={{ fontSize: "10.5px" }}>
+              {renderedText.split("\n").length} lines
+            </span>
+          </div>
+          <div className="drafting-toolbar">
             <button type="button" className="btn btn-primary" onClick={() => handleExport("docx")}>
               <Download size={15} />
               <span>Export .DOCX</span>
@@ -1120,39 +1350,48 @@ export function DraftingStudioView({
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div className="drafting-toolbar">
+            <div className="studio-view-toggle" role="group" aria-label="Draft view">
+              <button
+                type="button"
+                className={studioView === "preview" ? "active" : ""}
+                aria-pressed={studioView === "preview"}
+                onClick={() => setStudioView("preview")}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                className={studioView === "edit" ? "active" : ""}
+                aria-pressed={studioView === "edit"}
+                onClick={() => setStudioView("edit")}
+              >
+                Free edit
+              </button>
+            </div>
             <button
               type="button"
               className={`btn ${grammarPanelOpen ? "btn-primary" : "btn-secondary"}`}
-              style={{ fontSize: "12px" }}
               onClick={() => void handleRunGrammarCheck()}
               disabled={grammarBusy || !renderedText.trim()}
             >
               <SpellCheck2 size={14} />
               <span>{grammarBusy ? "Checking..." : "Spell & Grammar"}</span>
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: "12px" }}
-              onClick={() => setShowLineNumbers((v) => !v)}
-              title="Line numbers appear in preview only and are excluded from print and exported files"
-            >
-              <Hash size={13} />
-              <span>{showLineNumbers ? "Hide Lines" : "Show Lines"}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: "12px" }}
-              onClick={() => setHighlightMode((v) => !v)}
-            >
-              {highlightMode ? "Switch to Free Edit" : "Switch to Line Preview"}
-            </button>
+            {studioView === "preview" && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setShowLineNumbers((v) => !v)}
+                title="Line numbers appear in preview only and are excluded from print and exported files"
+              >
+                <Hash size={13} />
+                <span>{showLineNumbers ? "Hide Lines" : "Show Lines"}</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ fontSize: "12px" }}
               onClick={() => setDriveModalOpen(true)}
               disabled={!isTauriRuntime()}
             >
@@ -1162,7 +1401,7 @@ export function DraftingStudioView({
           </div>
         </div>
 
-        <div className="card-body" style={{ background: "var(--bg-parchment)", flex: 1, display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div className="drafting-pane-body paper-well" style={{ gap: "var(--sp-3)", padding: "var(--sp-4)" }}>
           {grammarPanelOpen && (
             <div className="grammar-panel no-print">
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
@@ -1221,101 +1460,123 @@ export function DraftingStudioView({
                   <div style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
                     {grammarResult.summary} · <span>{grammarResult.engine_label}</span>
                   </div>
-                  {grammarResult.issues.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "200px", overflowY: "auto" }}>
-                      {grammarResult.issues.map((issue, i) => (
-                        <div key={`${issue.line_number}-${i}`} className="grammar-issue-row">
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                              <span className="badge badge-navy">L{issue.line_number}</span>
-                              <span className="badge badge-gold">{issue.category}</span>
-                              <span style={{ fontSize: "12px", color: "var(--crimson)", textDecoration: "line-through" }}>
-                                {issue.original_text.slice(0, 60)}
-                              </span>
-                              <span style={{ fontSize: "12px", color: "var(--emerald)", fontWeight: 600 }}>
-                                → {issue.suggestion.slice(0, 60)}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: "11.5px", color: "var(--ink-muted)", marginTop: "2px" }}>
-                              {issue.explanation}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ fontSize: "11px", padding: "4px 8px", flexShrink: 0 }}
-                            onClick={() => handleApplySingleGrammarFix(issue)}
-                          >
-                            {issue.category === "Placeholder" ? "Go to Line" : "Fix Line"}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                   {grammarResult.issues.length > 0 && (
+                     <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "200px", overflowY: "auto" }}>
+                       {grammarResult.issues.map((issue, i) => {
+                         const isMark = issue.category === "Unknown Term";
+                         const isInfo = issue.severity === "info" || isMark;
+                         return (
+                         <div key={`${issue.line_number}-${i}`} className="grammar-issue-row">
+                           <div style={{ flex: 1, minWidth: 0 }}>
+                             <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                               <span className="badge badge-navy">L{issue.line_number}</span>
+                               <span className={`badge ${isMark ? "badge-navy" : "badge-gold"}`}>{issue.category}</span>
+                               {isMark ? (
+                                 <span style={{ fontSize: "12px", color: "var(--ink)", fontWeight: 600 }}>
+                                   {issue.original_text.slice(0, 60)}
+                                 </span>
+                               ) : (
+                                 <>
+                                   <span style={{ fontSize: "12px", color: isInfo ? "var(--ink-muted)" : "var(--crimson)", textDecoration: isInfo ? "none" : "line-through" }}>
+                                     {issue.original_text.slice(0, 60)}
+                                   </span>
+                                   <span style={{ fontSize: "12px", color: "var(--emerald)", fontWeight: 600 }}>
+                                     → {issue.suggestion.slice(0, 60)}
+                                   </span>
+                                 </>
+                               )}
+                             </div>
+                             <div style={{ fontSize: "11.5px", color: "var(--ink-muted)", marginTop: "2px" }}>
+                               {issue.explanation}
+                             </div>
+                           </div>
+                           <button
+                             type="button"
+                             className="btn btn-secondary"
+                             style={{ fontSize: "11px", padding: "4px 8px", flexShrink: 0 }}
+                             onClick={() => handleApplySingleGrammarFix(issue)}
+                           >
+                             {isMark || issue.category === "Placeholder" || issue.category === "Punctuation" || issue.category === "Formatting" ? "Go to Line" : "Fix Line"}
+                           </button>
+                         </div>
+                         );
+                       })}
+                     </div>
+                   )}
                 </>
               ) : null}
             </div>
           )}
 
-          {highlightMode ? (
-            <div className="paper-sheet legal-doc-preview" style={{ whiteSpace: "normal" }}>
-              {showLineNumbers && (
-                <div className="preview-line-banner no-print">
-                  Preview line numbers help you target Draft Assistant edits (excluded from print, .DOCX, .PDF &amp; .TXT). Tap any line to edit it by voice or text.
-                </div>
-              )}
-              {(() => {
-                let currentSection = "";
-                return renderedText.split("\n").map((line, idx) => {
-                  const lineNo = idx + 1;
-                  const trimmed = line.trim();
-                  const sectionMatch = trimmed.match(/^(SECTION\s+[A-Z0-9]+|PART\s+[A-Z0-9]+|PRAYER:?|GROUNDS:?|RECITALS:?|TERMS AND CONDITIONS:?|VERIFICATION:?|AFFIDAVIT:?)/i);
-                  if (sectionMatch) {
-                    currentSection = sectionMatch[1].replace(/:$/, "").toUpperCase();
+          {studioView === "preview" ? (
+            renderedText.trim() ? (
+              <div className="draft-paper">
+                {showLineNumbers && (
+                  <div className="preview-line-banner no-print">
+                    Line numbers are preview-only aids for targeting Draft Assistant edits — they are excluded from print, .DOCX, .PDF and .TXT output. Tap any line to edit it.
+                  </div>
+                )}
+                {draftLines.map((row) => {
+                  if (row.isBlank) {
+                    return <div key={row.lineNo} className="draft-paper-gap" aria-hidden="true" />;
                   }
-                  const centeredHeader = trimmed ? isPreviewCenteredHeader(trimmed, idx) : false;
-                  const centeredVersus = trimmed ? ["versus", "vs.", "vs"].includes(trimmed.toLowerCase()) : false;
-                  const boldLine = trimmed ? isPreviewBoldLine(trimmed) : false;
-                  const isLongBody = trimmed.length > 85 && !trimmed.startsWith("Date:") && !trimmed.startsWith("Place:");
-                  const isSelected = selectedLineNumber === lineNo;
+                  const classes = [
+                    "draft-paper-text",
+                    row.center ? "is-center" : "",
+                    row.isTitle ? "is-title" : "",
+                    row.isHeading ? "is-heading" : "",
+                    row.isBold ? "is-bold" : "",
+                    row.isJustify ? "is-justify" : "",
+                    row.isPrayer ? "is-prayer" : "",
+                  ].filter(Boolean).join(" ");
                   return (
                     <div
-                      key={idx}
-                      className={`preview-line-row ${isSelected ? "selected" : ""}`}
-                      onClick={() => handleSelectLineForEdit(lineNo)}
-                      title={currentSection ? `${currentSection} · Line ${lineNo} (Tap to edit with Draft Assistant)` : `Line ${lineNo} (Tap to edit with Draft Assistant)`}
+                      key={row.lineNo}
+                      className={`draft-paper-line clickable ${selectedLineNumber === row.lineNo ? "selected" : ""}`}
+                      onClick={() => handleSelectLineForEdit(row.lineNo)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectLineForEdit(row.lineNo);
+                        }
+                      }}
+                      title={row.section ? `${row.section} · Line ${row.lineNo}` : `Line ${row.lineNo}`}
                     >
                       {showLineNumbers && (
-                        <span className="preview-line-num no-print" aria-hidden="true">
-                          L{lineNo}
+                        <span className="draft-paper-num no-print" aria-hidden="true">
+                          {row.lineNo}
                         </span>
                       )}
-                      <div
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          minHeight: trimmed ? undefined : "12px",
-                          textAlign: centeredHeader || centeredVersus ? "center" : isLongBody ? "justify" : "left",
-                          fontSize: centeredHeader ? "16px" : "13.5px",
-                          fontWeight: centeredHeader || centeredVersus || boldLine ? 700 : 400,
-                          marginBottom: centeredHeader ? "4px" : "2px",
-                          color: "#111827",
-                        }}
-                      >
-                        {trimmed ? renderTokensInLine(line) : "\u00A0"}
-                      </div>
+                      <div className={classes}>{renderTokensInLine(row.text)}</div>
                     </div>
                   );
-                });
-              })()}
-            </div>
+                })}
+              </div>
+            ) : (
+              <div className="draft-paper">
+                <div className="draft-empty">
+                  <FilePlus2 size={30} color="var(--ink-subtle)" />
+                  <div>
+                    {isBlankDraft
+                      ? "This blank draft has no content yet. Switch to Free edit to type it, or ask the Draft Assistant to write it for you."
+                      : "Fill the placeholder fields in section 2, or switch to Free edit to write the draft yourself."}
+                  </div>
+                  <button type="button" className="btn btn-secondary" onClick={() => setStudioView("edit")}>
+                    Start writing
+                  </button>
+                </div>
+              </div>
+            )
           ) : (
             <textarea
               aria-label="Editable draft document"
-              className="paper-sheet legal-doc-preview"
-              style={{ width: "100%", minHeight: "540px", resize: "vertical" }}
+              className="draft-editor"
+              spellCheck={false}
+              placeholder={isBlankDraft ? "Type your draft here, or dictate it with the Draft Assistant..." : ""}
               value={renderedText}
-              onChange={(e) => setCustomBody(e.target.value)}
+              onChange={(e) => updateBody(e.target.value)}
             />
           )}
         </div>

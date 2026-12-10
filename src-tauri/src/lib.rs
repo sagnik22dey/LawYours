@@ -742,12 +742,14 @@ fn export_document(
     content: String,
     format: String,
     target_path: String,
+    base_pt: Option<u32>,
 ) -> Result<export::ExportResult, String> {
     let path = PathBuf::from(&target_path);
+    let size = base_pt.unwrap_or(12);
     match format.as_str() {
         "txt" => export::export_txt(&content, &path).map_err(|e| e.to_string()),
-        "docx" => export::export_docx(&content, &path).map_err(|e| e.to_string()),
-        "pdf" => export::export_pdf(&content, &path).map_err(|e| e.to_string()),
+        "docx" => export::export_docx(&content, &path, size).map_err(|e| e.to_string()),
+        "pdf" => export::export_pdf(&content, &path, size).map_err(|e| e.to_string()),
         other => Err(format!("unsupported export format: {other}")),
     }
 }
@@ -1067,31 +1069,26 @@ async fn upload_generated_to_drive(
     visible_folder: Option<bool>,
     case_name: Option<String>,
 ) -> Result<drive_sync::DriveUpload, String> {
-    let token = if let Some(tok) = access_token.filter(|s| !s.trim().is_empty()) {
-        tok
-    } else {
-        let (bundle, cfg) = {
-            let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
-            oauth_google::require_token_bundle(&conn).map_err(|e| e.to_string())?
-        };
-        let (valid_token, updated) = oauth_google::ensure_valid_access_token(bundle, cfg)
+    let upload = |token: String| {
+        let local_path = local_path.clone();
+        let name = name.clone();
+        let case_name = case_name.clone();
+        async move {
+            drive_sync::upload_generated(
+                &token,
+                std::path::Path::new(&local_path),
+                &name,
+                visible_folder.unwrap_or(false),
+                case_name.as_deref(),
+            )
             .await
-            .map_err(|e| e.to_string())?;
-        if let Some(new_bundle) = updated {
-            let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
-            let _ = oauth_google::persist_tokens(&conn, &new_bundle);
+            .map_err(|e| e.to_string())
         }
-        valid_token
     };
-    drive_sync::upload_generated(
-        &token,
-        std::path::Path::new(&local_path),
-        &name,
-        visible_folder.unwrap_or(false),
-        case_name.as_deref(),
-    )
-    .await
-    .map_err(|e| e.to_string())
+    if let Some(tok) = access_token.filter(|s| !s.trim().is_empty()) {
+        return upload(tok).await;
+    }
+    with_google_token(&db, upload).await
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1381,8 +1378,363 @@ fn try_apply_offline_line_edit(current_draft: &str, instruction: &str) -> Option
     None
 }
 
+const LEGAL_VOCAB: &[&str] = &[
+    "petitioner", "respondent", "complainant", "accused", "defendant", "plaintiff", "appellant",
+    "respondent", "judgment", "judgement", "decree", "affidavit", "vakalatnama", "pleading",
+    "plaint", "written statement", "counter-affidavit", "rejoinder", "interlocutory", "application",
+    "jurisdiction", "bench", "adjournment", "ex parte", "injunction", "stay", "mandamus",
+    "certiorari", "prohibition", "habeas corpus", "quo warranto", "writ", "petition", "complaint",
+    "summons", "warrant", "bail", "anticipatory", "regular", "surety", "bond", "undertaking",
+    "cross-examination", "examination-in-chief", "deposition", "evidence", "document", "excerpt",
+    "ledger", "recital", "prayer", "relief", "damages", "compensation", "costs", "mesne profits",
+    "limitation", "laches", "estoppel", "res judicata", "res inter alios", "lis pendens",
+    "prima facie", "prima vista", "ex facie", "on the face of", "inter alia", "in limine",
+    "loco parentis", "mens rea", "actus reus", "ipso facto", "de facto", "de jure", "suo motu",
+    "status quo", "parens patriae", "amicus curiae", "curiam advovocatus", "sub judice",
+    "contempt", "defamation", "malice", "negligence", "contributory", "vicarious", "tort",
+    "breach", "trust", "fiduciary", "consideration", "accord", "satisfaction", "specific performance",
+    "rescission", "rectification", "novation", "subrogation", "indemnity", "guarantee", "mortgage",
+    "hypothecation", "pledge", "lien", "encumbrance", "title", "possession", "occupancy", "tenancy",
+    "lease", "license", "ejectment", "partition", "succession", "testamentary", "intestate",
+    "probate", "letters of administration", "executor", "administrator", "bequest", "legacy",
+    "codicil", "marriage", "divorce", "judicial separation", "maintenance", "alimony", "custody",
+    "guardianship", "adoption", "restitution", "conjugal", "desertion", "cruelty", "dower",
+    "dowry", "aliability", "maintenance", "guardian", "ward", "minor", "majority", "capacity",
+    "section", "sub-section", "clause", "sub-clause", "paragraph", "schedule", "proviso",
+    "rule", "regulation", "notification", "ordinance", "act", "code", "statute", "amendment",
+    "enforcement", "arbitration", "award", "tribunal", "mediation", "conciliation", "litigation",
+    "prosecution", "appraisal", "confiscation", "attachment", "proceedings", "hearing", "notice",
+    "service", "dispensation", "condonation", "acquittal", "conviction", "sentence", "probation",
+    "parole", "pardon", "remission", "commutation", "appeal", "revision", "review", "curative",
+    "special leave", "leave to appeal", "caveat", "memorandum", "index", "annexure", "enclosure",
+    "verdict", "order", "interlocutory order", "final order", "decree", "execution", "auction",
+    "judgment-debtor", "decree-holder", "attachment", "garnishment", "receivership", "injunction",
+    "mentor", "deponent", "oath", "solemn affirmation", "notary", "oath-commissioner",
+    "advocate", "vakil", "attorney", "solicitor", "barrister", "counsel", "junior counsel",
+    "senior counsel", "registrar", "master", "sheriff", "process-server", "court-fees",
+    "respectfully", "humbly", "earnestly", "bonafide", "bona fide", "malafide", "aggrieved",
+    "apprehend", "apprehended", "apprehension", "discharge", "discharged", "discharges",
+    "enlarge", "enlarged", "exparte", "pray", "prays", "prayed", "submit", "submits",
+    "submitted", "submitting", "direct", "directs", "directed", "direction", "directions",
+    "contest", "contested", "contesting", "impeach", "impeached", "adjudicate", "adjudicated",
+    "adjudication", "compensate", "compensated", "compensation", "reimburse", "reimbursed",
+    "forfeiture", "forfeit", "forfeited", "devolve", "devolved", "bequeath", "bequeathed",
+    "demise", "encumber", "encumbered", "assign", "assigned", "assignment", "transpose",
+    "transposed", "witnesseth", "verily", "affirm", "affirmed", "affirms", "depose", "deposed",
+    "testify", "testified", "sworn", "unsworn", "exhibit", "exhibits", "annex", "annexes",
+    "appendix", "appendices", "addendum", "errata", "erratum", "memoranda", "memorandum",
+    "pleadings", "pleader", "demurrer", "replication", "rebutter", "surrejoinder", "traverse",
+    "issue joined", "frame of issue", "framing of issue", "issue framed", "issue trial",
+    "mini trial", "summary disposal", "summary judgment", "default judgment", "decree absolute",
+    " nisi", "absolute", "rule nisi", "show cause", "cause shown", "show-cause",
+    "contempt petition", "civil contempt", "criminal contempt", "purge", "purged",
+    "committal", "commitment warrant", "bailable", "non-bailable", "nbw", "anticipatory",
+    "interim bail", "default bail", "surety", "sureties", "bonded", "recognizance", "bondsman",
+    "process fee", "appearance", "appeared", "appearing", "present", "absent", "excluded",
+    "admissible", "inadmissible", "relevancy", "relevant", "material", "materialist",
+    "corroborate", "corroborated", "corroboration", "contradict", "contradicted", "impeachability",
+    "cross-negotiation", "negotiate", "negotiated", "negotiation", "tender", "tendered",
+    "deposit", "deposited", "refundable", "non-refundable", "forfeitable", "liability",
+    "obligation", "obligations", "covenant", "covenants", "undertakings", "representation",
+    "representations", "warranty", "warranties", "indemnify", "indemnified", "indemnification",
+    "limitation period", "condonation of delay", "sufficient cause", "reasonable time",
+    "time barred", "maintainable", "unmaintainable", " tenable", "untenable", "meritorious",
+    "frivolous", "vexatious", "malicious prosecution", "abuse of process", "misuse",
+];
+
+const COMMON_VOCAB: &[&str] = &[
+    "the", "and", "for", "with", "that", "this", "from", "were", "been", "have", "has", "had",
+    "shall", "should", "will", "would", "can", "could", "may", "might", "must", "need", "dare",
+    "is", "are", "was", "be", "being", "done", "make", "made", "makes", "making", "know",
+    "known", "takes", "took", "given", "gives", "give", "giving", "keep", "kept", "let", "lets",
+    "mean", "means", "meant", "say", "says", "said", "tell", "told", "tell", "think", "thought",
+    "see", "seen", "saw", "look", "looks", "looked", "find", "found", "give", "get", "got",
+    "point", "points", "pointed", "set", "sets", "setting", "learn", "learned", "learnt",
+    "leave", "leaves", "left", "meet", "meets", "met", "write", "writes", "written", "wrote",
+    "rise", "rises", "risen", "rose", "lead", "leads", "led", "understand", "understood",
+    "speak", "speaks", "spoke", "spoken", "spend", "spends", "spent", "pay", "pays", "paid",
+    "teach", "teaches", "taught", "hold", "holds", "held", "bring", "brings", "brought",
+    "begin", "begins", "began", "begun", "keep", "keeps", "kept", "lose", "loses", "lost",
+    "win", "wins", "won", "fall", "falls", "fell", "fallen", "cut", "cuts", "read", "reads",
+    "sell", "sells", "sold", "deal", "deals", "dealt", "meet", "amount", "account", "accrue",
+    "adhere", "adjust", "advance", "agree", "allow", "alter", "analyse", "announce", "answer",
+    "appear", "apply", "appoint", "approach", "approve", "argue", "arise", "arrange", "arrive",
+    "assert", "assume", "attach", "attack", "attend", "avoid", "award", "bear", "beat",
+    "become", "believe", "belong", "benefit", "bind", "blame", "boost", "bother", "bound",
+    "break", "brief", "broad", "budget", "build", "burden", "call", "carry", "cast", "cause",
+    "certain", "challenge", "charge", "chart", "choose", "claim", "clean", "clear", "close",
+    "coach", "collect", "commit", "compare", "compete", "complain", "complete", "concern",
+    "conclude", "conduct", "confirm", "connect", "consider", "consist", "contact", "contain",
+    "continue", "contract", "convert", "convey", "convince", "cope", "count", "cover", "create",
+    "cross", "crowd", "cure", "cut", "damage", "deal", "debate", "decide", "declare", "decline",
+    "decorate", "reduce", "delay", "deliver", "demand", "depend", "deposit", "derive", "describe",
+    "deserve", "design", "desire", "destroy", "detail", "detect", "determine", "develop",
+    "devote", "differ", "digest", "direct", "discuss", "dismiss", "display", "distance",
+    "distinguish", "distribute", "district", "divide", "document", "dominate", "donate", "doubt",
+    "draft", "draw", "dream", "dress", "drink", "drive", "drop", "dump", "duty", "dwelling",
+    "earn", "ease", "eat", "economy", "edge", "educate", "effect", "effort", "elect", "elaborate",
+    "eliminate", "else", "embarrass", "emerge", "emit", "employ", "empty", "enable", "encounter",
+    "encourage", "end", "endure", "enforce", "engage", "enhance", "enjoy", "enquire", "ensure",
+    "enter", "equal", "equip", "escape", "establish", "estimate", "evaluate", "exceed", "except",
+    "exchange", "excite", "excuse", "exempt", "exercise", "exhaust", "exist", "expand", "expect",
+    "expedite", "experience", "explain", "exploit", "expose", "express", "extend", "extenuate",
+    "fail", "fair", "faith", "fall", "falsify", "favour", "fear", "feed", "feel", "fence",
+    "fetch", "fight", "file", "fill", "film", "filter", "finish", "fit", "fix", "flatter", "flee",
+    "float", "flood", "flow", "fold", "follow", "force", "forecast", "forgive", "form", "format",
+    "formulate", "fortify", "forward", "frame", "freeze", "frighten", "front", "fulfil", "function",
+    "fund", "gain", "gauge", "general", "generate", "get", "gift", "glance", "govern", "grant",
+    "grasp", "greet", "grind", "group", "grow", "guess", "handle", "happen", "harm", "harmonise",
+    "haste", "hate", "hear", "heart", "heat", "help", "hesitate", "hide", "highlight", "hire",
+    "hit", "hold", "honour", "hope", "host", "hunt", "hurry", "hurt", "identify", "ignore",
+    "illustrate", "imagine", "implement", "imply", "import", "impose", "impress", "improve",
+    "include", "income", "incorporate", "increase", "incur", "indicate", "induce", "inflate",
+    "inflict", "inform", "initiate", "injure", "innocent", "input", "insert", "insist", "inspect",
+    "inspire", "install", "instance", "instant", "instead", "instruct", "insult", "intend",
+    "interest", "interpret", "interrupt", "intervene", "intimate", "invade", "invest", "investigate",
+    "invite", "invoke", "involve", "issue", "itemise", "join", "judge", "jump", "justify", "keen",
+    "keep", "kick", "kill", "kindle", "knock", "labour", "lack", "land", "last", "late", "laugh",
+    "launch", "lay", "layer", "lead", "lean", "leap", "learn", "leave", "lend", "lengthen", "lessen",
+    "let", "lie", "lift", "lighten", "limit", "link", "list", "listen", "live", "load", "locate",
+    "lock", "log", "long", "look", "lose", "love", "lower", "maintain", "make", "manage", "manifest",
+    "manufacture", "map", "march", "mark", "market", "mask", "master", "match", "mate", "material",
+    "measure", "meet", "melt", "mend", "mention", "merge", "merit", "mind", "mine", "minister",
+    "minor", "mislead", "miss", "mistake", "mix", "model", "modify", "monitor", "mount", "mourn",
+    "move", "multiply", "murder", "name", "narrate", "nation", "nature", "need", "neglect",
+    "nominate", "note", "notice", "notify", "nourish", "number", "object", "observe", "obtain",
+    "occupy", "occur", "offer", "offset", "open", "operate", "oppose", "optimize", "orbit", "order",
+    "organise", "originate", "outline", "output", "overcome", "override", "owe", "own", "pack",
+    "pad", "paint", "pair", "panel", "park", "partake", "pass", "paste", "patent", "pattern",
+    "pause", "pay", "perceive", "perform", "permit", "persuade", "pick", "picture", "pile", "pit",
+    "place", "plain", "plan", "plant", "play", "plead", "please", "pledge", "plot", "point", "polish",
+    "post", "pour", "practise", "praise", "pray", "preach", "precede", "predict", "prefer", "prefix",
+    "prepare", "prescribe", "present", "preserve", "preside", "press", "pretend", "prevail", "prevent",
+    "probe", "proceed", "produce", "program", "progress", "project", "promise", "promote", "prompt",
+    "pronounce", "propose", "prosecute", "prosper", "protect", "protest", "prove", "provide",
+    "publish", "pull", "punch", "punish", "purchase", "pursue", "push", "put", "qualify", "quarrel",
+    "quote", "rank", "rate", "reach", "react", "read", "realise", "reason", "recall", "receive",
+    "reckon", "recognise", "record", "recover", "recruit", "recur", "redeem", "refer", "reflect",
+    "reform", "refrain", "refresh", "refund", "regain", "regard", "register", "regret", "reinforce",
+    "reject", "rejoice", "relate", "release", "relieve", "religion", "rely", "remain", "remark",
+    "remedy", "remember", "remind", "remove", "render", "renew", "rent", "repair", "repeat",
+    "replace", "reply", "report", "represent", "reproduce", "repute", "request", "require",
+    "rescue", "research", "resemble", "reserve", "reside", "resign", "resist", "resolve",
+    "resource", "respect", "restore", "restrict", "result", "retain", "retire", "retort", "retract",
+    "return", "reveal", "reverse", "review", "revise", "revoke", "reward", "rid", "ride", "ring",
+    "rise", "risk", "rob", "rock", "roll", "rot", "rouse", "row", "rub", "ruin", "rule", "rush",
+    "sabotage", "sack", "safeguard", "sail", "salute", "sample", "sanction", "satirise", "save",
+    "say", "scan", "scandalise", "scar", "scatter", "schedule", "scheme", "scold", "scope", "score",
+    "scrap", "scream", "screen", "search", "season", "seat", "secure", "see", "seek", "seem", "seize",
+    "select", "sell", "send", "sense", "separate", "serve", "settle", "sever", "sew", "shade",
+    "shadow", "shake", "shape", "share", "sharpen", "shatter", "shelve", "shield", "shift", "shine",
+    "ship", "shock", "shoot", "shop", "shorten", "shoulder", "shout", "show", "shrink", "shuffle",
+    "shut", "sight", "sign", "signal", "simplify", "sing", "sink", "sit", "sketch", "skip", "slam",
+    "slap", "slice", "slide", "slim", "slip", "slow", "smash", "smell", "smile", "smoke", "snap",
+    "snatch", "soak", "soar", "solve", "sort", "sound", "spare", "spark", "spawn", "specify",
+    "speed", "spell", "spend", "spill", "spin", "spine", "spoil", "sponsor", "spot", "spray",
+    "spread", "spring", "squander", "stack", "staff", "stage", "stain", "stamp", "stand", "standardise",
+    "starve", "state", "station", "stay", "steady", "steal", "steam", "steer", "stem", "step",
+    "sterilise", "stick", "stiffen", "still", "stimulate", "stir", "stock", "stop", "store",
+    "storm", "story", "stove", "strain", "strand", "strengthen", "stress", "stretch", "stride",
+    "strike", "string", "strip", "stripe", "strive", "stroke", "structure", "struggle", "study",
+    "stuff", "stumble", "stir", "subject", "submit", "subside", "substitute", "subscribe", "substitute",
+    "succeed", "suck", "suffer", "suit", "sum", "summarise", "summon", "sunbathe", "supervise",
+    "supply", "support", "suppose", "suppress", "surpass", "surround", "survey", "survive", "suspect",
+    "suspend", "sustain", "swallow", "sway", "sweat", "sweep", "swell", "swift", "swing", "switch",
+    "sword", "symbolise", "sympathise", "sync", "systematise", "tackle", "tag", "tail", "take",
+    "talk", "tame", "tap", "target", "taste", "tease", "tell", "temper", "tempt", "tend", "tent",
+    "test", "testify", "thank", "thaw", "think", "thread", "threaten", "thrill", "thrive", "throw",
+    "tick", "tie", "tighten", "tile", "tilt", "timber", "time", "tin", "tip", "tire", "toast",
+    "tolerate", "tomorrow", "tone", "tonight", "tool", "top", "topic", "torch", "totter", "touch",
+    "toughen", "tour", "tow", "towel", "tower", "trace", "track", "trade", "trail", "train",
+    "transfer", "transform", "translate", "transmit", "transport", "trap", "travel", "tread",
+    "treat", "tremble", "trial", "trick", "trim", "trip", "trot", "trouble", "trust", "try",
+    "tuck", "tune", "turn", "twist", "type", "ultimatum", "unblock", "uncle", "undergo", "underline",
+    "undo", "unite", "universal", "unload", "unlock", "unpack", "unveil", "update", "uphold",
+    "upset", "urge", "use", "usher", "usufruct", "utilise", "utter", "vacate", "validate", "value",
+    "vanish", "vary", "vault", "veil", "vent", "verify", "version", "vet", "vex", "via", "vice",
+    "victimise", "visualise", "vitiate", "vocalise", "volume", "volunteer", "vote", "wage", "wait",
+    "wake", "walk", "wander", "want", "war", "warm", "warn", "wash", "waste", "watch", "water",
+    "wave", "wax", "way", "weaken", "weather", "weave", "wed", "weed", "weigh", "welcome", "wend",
+    "wet", "whiff", "while", "whisper", "whistle", "widen", "wiggle", "win", "wind", "wipe", "wire",
+    "wise", "wish", "withdraw", "witness", "woo", "word", "work", "worry", "worth", "wound", "wrap",
+    "wreck", "wrench", "wrest", "wring", "write", "wrong", "yard", "yawn", "yearn", "yield", "zip",
+    "zone", "zoom", "above", "across", "after", "again", "against", "although", "always", "among",
+    "another", "anything", "anywhere", "around", "because", "before", "behind", "below", "beneath",
+    "beside", "between", "beyond", "both", "during", "enough", "even", "ever", "every", "few",
+    "further", "here", "hitherto", "however", "hence", "thus", "thereof", "therein", "thereon",
+    "thereto", "whereas", "wherein", "whereof", "whereon", "wheresoever", "howsoever", "whatsoever",
+    "whichever", "whether", "while", "whoever", "within", "without", "yonder", "neither", "nor",
+    "notwithstanding", "albeit", "aforementioned", "aforesaid", "undersigned", "hereinafter",
+    "hereinbefore", "hereunto", "thereunto", "therein", "wherein", " therein ", "all", "any",
+    "each", "either", "much", "more", "most", "many", "such", "same", "other", "own", "over",
+    "near", "nigh", "upon", "unto", "towards", "through", "throughout", "despite", "save", "safer",
+    "least", "less", "later", "latter", "former", "first", "second", "third", "next", "last",
+    "past", "present", "future", "current", "pending", "final", "interim", "temporary", "permanent",
+    "valid", "void", "illegal", "lawful", "unlawful", "liable", "bound", "free", "clear",
+];
+
+const STATUTE_ABBREV: &[&str] = &[
+    "ipc", "crpc", "bns", "bnss", "sc", "st", "poco", "ndps", "it", "cia", "cescu", "coa", "pta",
+    "dma", "dpdp", "gdpr", "ccpa", "lar", "msme", "rERA", "era", "cpt", "cptact", "nia", "fema",
+    "sarb", "drt", "rb", "sbi", "sei", "trai", "cci", "ncdrc", "scdrc", "hud", "irda", "peso",
+    "sebi", "rd", "nacop", "wbs", "uplp", "mlp", "tp", "mp", "cr", "cpc", "ev", "ie", "bu",
+    "ca", "coa", "nlp", "ms", "js", "pwb", "bw", "cj", "jc", "icc", "po", "pw", "dw", "ha",
+    "la", "oa", "wa", "sla", "writ", "cmp", "crm", "cr", "crl", "cmm", "lmb", "lda", "mv",
+    "aa", "fa", "ra", "ca", "ba", "ia", "ga", "na", "sa", "ta", "ua", "va", "wa",
+];
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    if ac.is_empty() {
+        return bc.len();
+    }
+    if bc.is_empty() {
+        return ac.len();
+    }
+    let mut prev: Vec<usize> = (0..=bc.len()).collect();
+    let mut curr = vec![0usize; bc.len() + 1];
+    for i in 1..=ac.len() {
+        curr[0] = i;
+        for j in 1..=bc.len() {
+            let cost = if ac[i - 1] == bc[j - 1] { 0 } else { 1 };
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[bc.len()]
+}
+
+fn vocab_set() -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    for w in LEGAL_VOCAB.iter().chain(COMMON_VOCAB.iter()) {
+        for part in w.split_whitespace() {
+            let cleaned = part
+                .trim_matches(|c: char| !c.is_alphabetic() && c != '-')
+                .to_lowercase();
+            if !cleaned.is_empty() {
+                set.insert(cleaned);
+            }
+        }
+    }
+    for w in STATUTE_ABBREV {
+        set.insert(w.to_lowercase());
+    }
+    set
+}
+
+fn is_citation_token(tok: &str) -> bool {
+    let t = tok.trim_matches(|c: char| !c.is_alphanumeric());
+    if t.is_empty() {
+        return false;
+    }
+    let has_digit = t.chars().any(|c| c.is_ascii_digit());
+    let has_alpha = t.chars().any(|c| c.is_alphabetic());
+    has_digit && has_alpha
+}
+
+fn strip_token(tok: &str) -> String {
+    tok.trim_matches(|c: char| !c.is_alphabetic() && c != '-')
+        .to_lowercase()
+}
+
+/// Classifies a whitespace token so proper names, citations and acronyms are marked rather than flagged.
+fn classify_token(tok: &str) -> &'static str {
+    let bare = tok.trim_matches(|c: char| !c.is_alphanumeric());
+    if bare.is_empty() {
+        return "skip";
+    }
+    if bare.chars().all(|c| c.is_ascii_digit()) || is_citation_token(bare) {
+        return "citation";
+    }
+    let letters: Vec<char> = bare.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.is_empty() {
+        return "skip";
+    }
+    if tok.contains('-') || tok.contains('/') {
+        return "compound";
+    }
+    let upper = letters.iter().filter(|c| c.is_uppercase()).count();
+    if upper == letters.len() && letters.len() >= 2 {
+        return "acronym";
+    }
+    if letters[0].is_uppercase() {
+        return "proper";
+    }
+    "word"
+}
+
+const STEM_SUFFIXES: &[&str] = &["es", "ed", "ly", "ing", "ment", "ness", "ful", "ous", "s", "d"];
+
+/// True when `word`, or a stem reachable within two regular-inflection steps, is in the dictionary.
+fn is_known_word(word: &str, vocab: &std::collections::HashSet<String>) -> bool {
+    if vocab.contains(word) {
+        return true;
+    }
+    let mut frontier = vec![word.to_string()];
+    for _ in 0..2 {
+        let mut next: Vec<String> = Vec::new();
+        for w in &frontier {
+            for suf in STEM_SUFFIXES {
+                if let Some(stem) = w.strip_suffix(suf) {
+                    if stem.len() >= 3 {
+                        next.push(stem.to_string());
+                    }
+                }
+            }
+            if w.len() >= 5 {
+                if let Some(base) = w.strip_suffix('e') {
+                    next.push(format!("{}e", base));
+                }
+            }
+        }
+        next.sort();
+        next.dedup();
+        if next.iter().any(|c| vocab.contains(c)) {
+            return true;
+        }
+        frontier = next;
+    }
+    false
+}
+
+/// Finds the closest dictionary word to `word` within a length-scaled edit distance.
+fn nearest_dictionary_word(
+    word: &str,
+    by_len: &std::collections::HashMap<usize, Vec<String>>,
+) -> Option<(String, usize)> {
+    let max_dist = if word.len() <= 7 { 1 } else { 2 };
+    let mut best: Option<(String, usize)> = None;
+    let lo = word.len().saturating_sub(max_dist);
+    let hi = word.len() + max_dist;
+    for len in lo..=hi {
+        if let Some(bucket) = by_len.get(&len) {
+            for cand in bucket {
+                if cand == word {
+                    return None;
+                }
+                let d = levenshtein(word, cand);
+                if d >= 1 && d <= max_dist && best.as_ref().map_or(true, |(_, bd)| d < *bd) {
+                    best = Some((cand.clone(), d));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Runs deterministic spelling, grammar and legal-style checks against a local dictionary.
+/// Proper nouns, party names, addresses, statutory citations and acronyms are recognised and
+/// only ever reported as neutral "Unknown Term" notes — never as errors or failures.
 fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
     let mut issues = Vec::new();
+
+    let vocab = vocab_set();
+    let mut by_len: std::collections::HashMap<usize, Vec<String>> = std::collections::HashMap::new();
+    for w in &vocab {
+        by_len.entry(w.len()).or_default().push(w.clone());
+    }
+
     let typo_rules: &[(&str, &str, &str)] = &[
         (r"\bteh\b", "the", "Common spelling typo 'teh'"),
         (r"\brecieve\b", "receive", "Spelling: 'i' before 'e' except after 'c'"),
@@ -1392,7 +1744,6 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
         (r"\boccurence\b", "occurrence", "Spelling: double 'c' and double 'r' in 'occurrence'"),
         (r"\bgoverment\b", "government", "Spelling: missing 'n' in 'government'"),
         (r"\barguement\b", "argument", "Spelling: 'argument' drops the 'e'"),
-        (r"\bjudgement\b", "judgment", "Indian legal convention prefers 'judgment'"),
         (r"\bpetitionar\b", "petitioner", "Spelling: 'petitioner'"),
         (r"\brespondant\b", "respondent", "Spelling: 'respondent'"),
         (r"\bcomplianant\b", "complainant", "Spelling: 'complainant'"),
@@ -1402,8 +1753,6 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
         (r"\bjurisdiciton\b", "jurisdiction", "Spelling: 'jurisdiction'"),
         (r"\bimmediatly\b", "immediately", "Spelling: 'immediately'"),
         (r"\btherefor\b", "therefore", "Check spelling: 'therefore' (consequence) vs 'therefor' (for that)"),
-        (r"\bhereby\s+respectfully\s+submits\b", "most respectfully submits", "Formal Indian pleading phrasing"),
-        (r"\bHonourable\b", "Hon'ble", "Standard Indian court abbreviation is Hon'ble"),
     ];
 
     let compiled_typos: Vec<(regex::Regex, &str, &str)> = typo_rules
@@ -1416,8 +1765,12 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
         .collect();
 
     let re_double_space = regex::Regex::new(r"[ \t]{2,}").ok();
-    let re_repeated_word = regex::Regex::new(r"(?i)\b(the|a|an|in|of|to|for|and|that|is|was|by|on)\s+$").ok();
     let re_placeholder = regex::Regex::new(r"\{\{[a-zA-Z0-9_]+\}\}").ok();
+    let re_open_bracket = regex::Regex::new(r"\((?![^)]*\))").ok();
+
+    const ALLOWED_REPEATS: &[&str] = &[
+        "had", "that", "very", "each", "one", "any", "some", "no", "not", "do", "of", "to", "in",
+    ];
 
     for (idx, raw_line) in content.lines().enumerate() {
         let line_number = idx + 1;
@@ -1453,8 +1806,12 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
         }
 
         let words: Vec<&str> = trimmed.split_whitespace().collect();
+
         for w_pair in words.windows(2) {
-            if w_pair[0].eq_ignore_ascii_case(w_pair[1]) && w_pair[0].chars().all(|c| c.is_alphabetic()) {
+            if w_pair[0].eq_ignore_ascii_case(w_pair[1])
+                && w_pair[0].chars().all(|c| c.is_alphabetic())
+                && !ALLOWED_REPEATS.contains(&&strip_token(w_pair[0])[..])
+            {
                 issues.push(GrammarIssue {
                     line_number,
                     severity: "warning".into(),
@@ -1463,6 +1820,104 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
                     suggestion: w_pair[0].to_string(),
                     explanation: format!("Repeated word '{}'.", w_pair[0]),
                 });
+            }
+        }
+
+        for pair in words.windows(2) {
+            let a = strip_token(pair[0]);
+            let b = strip_token(pair[1]);
+            if a != "a" || b.len() < 2 || !b.starts_with(|c: char| "aeiou".contains(c)) {
+                continue;
+            }
+            if b.starts_with("uni") || b.starts_with("use") || b.starts_with("eus") || b.starts_with("one") {
+                continue;
+            }
+            if !vocab.contains(&b) {
+                continue;
+            }
+            issues.push(GrammarIssue {
+                line_number,
+                severity: "info".into(),
+                category: "Grammar".into(),
+                original_text: format!("{} {}", pair[0], pair[1]),
+                suggestion: format!("an {}", pair[1]),
+                explanation: "'a' before a vowel sound should be 'an'.".into(),
+            });
+        }
+
+        if let Some(ref re) = re_open_bracket {
+            if re.is_match(trimmed) {
+                issues.push(GrammarIssue {
+                    line_number,
+                    severity: "warning".into(),
+                    category: "Punctuation".into(),
+                    original_text: trimmed.to_string(),
+                    suggestion: trimmed.to_string(),
+                    explanation: "Unclosed bracket on this line.".into(),
+                });
+            }
+        }
+
+        let mut unknown_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for tok in &words {
+            let kind = classify_token(tok);
+            if kind != "word" {
+                continue;
+            }
+            let lower = strip_token(tok);
+            if lower.len() < 3 || lower.chars().all(|c| !c.is_alphabetic()) {
+                continue;
+            }
+
+            let mut candidates: Vec<String> = vec![lower.clone()];
+            if let Some(base) = lower.strip_suffix("'s") {
+                candidates.push(base.to_string());
+            }
+            if let Some(base) = lower.strip_suffix('\'') {
+                candidates.push(base.to_string());
+            }
+            if candidates.iter().any(|c| is_known_word(c, &vocab)) {
+                continue;
+            }
+
+            unknown_seen.insert(lower.clone());
+            let probe = candidates.iter().find(|c| c.len() >= 3).cloned().unwrap_or(lower.clone());
+            match nearest_dictionary_word(&probe, &by_len) {
+                Some((candidate, 1)) if probe.len() >= 4 => issues.push(GrammarIssue {
+                    line_number,
+                    severity: "warning".into(),
+                    category: "Spelling".into(),
+                    original_text: tok.to_string(),
+                    suggestion: if tok.chars().next().map_or(false, |c| c.is_uppercase()) {
+                        candidate.chars().next().unwrap().to_uppercase().to_string() + &candidate[1..]
+                    } else {
+                        candidate.clone()
+                    },
+                    explanation: format!(
+                        "'{}' is one letter apart from the known word '{}'.",
+                        probe, candidate
+                    ),
+                }),
+                other => {
+                    let note = match other {
+                        Some((candidate, _)) => format!(
+                            "'{}' is close to '{}' but is outside the legal/common dictionary. Marked for review only; it is not treated as a spelling error.",
+                            probe, candidate
+                        ),
+                        None => format!(
+                            "'{}' is outside the dictionary and resembles no known word. Marked for review only; it is not treated as a spelling error.",
+                            lower
+                        ),
+                    };
+                    issues.push(GrammarIssue {
+                        line_number,
+                        severity: "info".into(),
+                        category: "Unknown Term".into(),
+                        original_text: tok.to_string(),
+                        suggestion: "No change — likely a proper noun, firm name, place or technical term.".into(),
+                        explanation: note,
+                    });
+                }
             }
         }
 
@@ -1478,8 +1933,6 @@ fn run_local_grammar_lint(content: &str) -> Vec<GrammarIssue> {
                 });
             }
         }
-
-        let _ = &re_repeated_word;
     }
 
     issues
@@ -1673,9 +2126,16 @@ async fn check_draft_grammar(
             let system_prompt = "You are a senior Indian legal editor and proofreader reviewing a \
                 court draft or contract. Check spelling, grammar, subject-verb agreement, punctuation, \
                 and formal Indian legal phrasing. Keep all {{placeholders}}, party names, dates, \
-                sections, and legal structure intact. Return ONLY JSON with keys: \
+                sections, and legal structure intact. \
+                CRITICAL: never report a proper noun, party or firm name, person's name, place, \
+                address, court name, statutory abbreviation, citation, foreign/Latin legal maxim, or \
+                technical term as a spelling or grammar error, even if it is not an ordinary English \
+                word. Such tokens are out of scope: at most list them under category 'Unknown Term' \
+                with severity 'info' and suggestion 'No change'. Indian legal spelling is correct as \
+                is (e.g. 'judgment', 'learned', 'hon'ble'); do not Americanise it. \
+                Return ONLY JSON with keys: \
                 \"issues\" (array of {line_number: number, severity: 'error'|'warning'|'info', \
-                category: 'Spelling'|'Grammar'|'Legal Style', original_text: string, \
+                category: 'Spelling'|'Grammar'|'Punctuation'|'Legal Style'|'Unknown Term', original_text: string, \
                 suggestion: string, explanation: string} capped at 15 items), \
                 \"corrected_draft\" (the full proofread text without [L#] prefixes), and \
                 \"summary\" (one concise sentence).";
@@ -1744,14 +2204,59 @@ async fn resolve_valid_google_token(db: &State<'_, AppDb>) -> Result<String, Str
         let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
         oauth_google::require_token_bundle(&conn).map_err(|e| e.to_string())?
     };
-    let (token, updated) = oauth_google::ensure_valid_access_token(bundle, cfg)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (token, updated) = match oauth_google::ensure_valid_access_token(bundle, cfg).await {
+        Ok(v) => v,
+        Err(oauth_google::OAuthError::TokenExpired) => {
+            if let Ok(conn) = db.0.lock() {
+                let _ = oauth_google::clear_token_bundle(&conn);
+            }
+            return Err(oauth_google::OAuthError::TokenExpired.to_string());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     if let Some(new_bundle) = updated {
         let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
         let _ = oauth_google::persist_tokens(&conn, &new_bundle);
     }
     Ok(token)
+}
+
+fn is_unauthorized(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("401") || lower.contains("unauthorized") || lower.contains("invalid_credentials")
+}
+
+/// Runs a Google API call, and on a 401 refreshes the access token once and retries.
+async fn with_google_token<T, F, Fut>(db: &State<'_, AppDb>, call: F) -> Result<T, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let token = resolve_valid_google_token(db).await?;
+    match call(token).await {
+        Ok(v) => Ok(v),
+        Err(e) if is_unauthorized(&e) => {
+            let (bundle, cfg) = {
+                let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
+                oauth_google::require_token_bundle(&conn).map_err(|e| e.to_string())?
+            };
+            let (fresh, updated) = match oauth_google::force_refresh_access_token(bundle, cfg).await {
+                Ok(v) => v,
+                Err(oauth_google::OAuthError::TokenExpired) => {
+                    if let Ok(conn) = db.0.lock() {
+                        let _ = oauth_google::clear_token_bundle(&conn);
+                    }
+                    return Err(oauth_google::OAuthError::TokenExpired.to_string());
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            if let Ok(conn) = db.0.lock() {
+                let _ = oauth_google::persist_tokens(&conn, &updated);
+            }
+            call(fresh).await
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[tauri::command]
@@ -1787,6 +2292,7 @@ fn save_draft_export_to_vault(
     title: String,
     content: String,
     format: String,
+    base_pt: Option<u32>,
 ) -> Result<String, String> {
     let case_name = {
         let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
@@ -1806,10 +2312,11 @@ fn save_draft_export_to_vault(
         format!("{safe_base}.{ext}")
     };
     let dest = build_vault_file_path(&app, Some(case_id), &case_name, "applications_ia_bail", &fname)?;
+    let size = base_pt.unwrap_or(12);
     match ext {
         "txt" => export::export_txt(&content, &dest).map_err(|e| e.to_string())?,
-        "pdf" => export::export_pdf(&content, &dest).map_err(|e| e.to_string())?,
-        _ => export::export_docx(&content, &dest).map_err(|e| e.to_string())?,
+        "pdf" => export::export_pdf(&content, &dest, size).map_err(|e| e.to_string())?,
+        _ => export::export_docx(&content, &dest, size).map_err(|e| e.to_string())?,
     };
     let dest_str = dest.to_string_lossy().into_owned();
     let bytes = std::fs::read(&dest).map_err(|e| e.to_string())?;
@@ -1979,10 +2486,15 @@ async fn sync_google_calendar(
         let events = calendar_sync::collect_events_for_calendar_sync(&conn, case_id).map_err(|e| e.to_string())?;
         (events, eff)
     };
-    let token = resolve_valid_google_token(&db).await?;
-    let (report, updates) = calendar_sync::sync_events_remote(&token, events, effective_pii)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (report, updates) = with_google_token(&db, |token| {
+        let events = events.clone();
+        async move {
+            calendar_sync::sync_events_remote(&token, events, effective_pii)
+                .await
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await?;
     let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
     for u in updates {
         let _ = ledger::update_event_calendar_link(
@@ -2153,10 +2665,16 @@ async fn sync_now(
         let snap = sync_engine::capture_local_snapshot(&conn).map_err(|e| e.to_string())?;
         (snap, pass)
     };
-    let token = resolve_valid_google_token(&db).await?;
-    let outcome = sync_engine::run_remote_sync(&token, &passphrase, snapshot)
-        .await
-        .map_err(|e| e.to_string())?;
+    let outcome = with_google_token(&db, |token| {
+        let passphrase = passphrase.clone();
+        let snapshot = snapshot.clone();
+        async move {
+            sync_engine::run_remote_sync(&token, &passphrase, snapshot)
+                .await
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await?;
     let _ = app;
     let conn = db.0.lock().map_err(|_| "db lock poisoned")?;
     sync_engine::apply_merged_bundles(&conn, &outcome.merged_bundles)
@@ -2401,4 +2919,118 @@ delete_case,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LawYours");
+}
+
+#[cfg(test)]
+mod grammar_lint_tests {
+    use super::*;
+
+    fn categories_for(text: &str) -> Vec<(String, String)> {
+        run_local_grammar_lint(text)
+            .into_iter()
+            .map(|i| (i.category, i.original_text))
+            .collect()
+    }
+
+    #[test]
+    fn proper_nouns_and_addresses_are_marked_never_flagged() {
+        let draft = "\
+IN THE HIGH COURT OF DELHI AT NEW DELHI
+CRIMINAL MISC. PETITION (BAIL) NO. 4821 OF 2026
+BHARAT BHUSHAN AGGARWAL vs. STATE OF NCT OF DELHI
+Petitioner residing at B-42, Greater Kailash Enclave II, New Delhi 110048
+Through counsel Meenakshi Rao-Trivedi, Advocates at Law Chambers, Saket
+Section 438 CrPC 1973 read with Section 200 BNSS 2023 and Article 21
+Locus classicus, mens rea, actus reus, prima facie, ex parte, interim
+";
+        let issues = categories_for(draft);
+        let hard: Vec<_> = issues
+            .iter()
+            .filter(|(c, _)| c == "Spelling" || c == "Grammar")
+            .collect();
+        assert!(
+            hard.is_empty(),
+            "names/citations must not be errors, got: {:?}",
+            hard
+        );
+    }
+
+    #[test]
+    fn latin_maxims_and_statute_abbreviations_pass() {
+        let issues = categories_for(
+            "Res judicata, lis pendens, suo motu, amicus curiae, ipso facto, u/s 379 IPC, S. 482 CrPC, Sec. 420 BNSS, Hon'ble Bench.",
+        );
+        let hard: Vec<_> = issues
+            .iter()
+            .filter(|(c, _)| c == "Spelling" || c == "Grammar")
+            .collect();
+        assert!(hard.is_empty(), "legal maxims flagged: {:?}", hard);
+    }
+
+    #[test]
+    fn genuine_typos_are_still_caught() {
+        let issues = categories_for("The goverment arguement was occured seperate immediatly.");
+        let found: Vec<_> = issues.iter().map(|(c, o)| (c.clone(), o.clone())).collect();
+        assert!(found.iter().any(|(_, o)| o.eq_ignore_ascii_case("goverment")));
+        assert!(found.iter().any(|(_, o)| o.eq_ignore_ascii_case("arguement")));
+        assert!(found.iter().any(|(_, o)| o.eq_ignore_ascii_case("occured")));
+    }
+
+    #[test]
+    fn dictionary_words_get_no_issue_at_all() {
+        let issues = categories_for("The petitioner most respectfully submits this bail application.");
+        assert!(issues.is_empty(), "clean sentence produced: {:?}", issues);
+    }
+
+    #[test]
+    fn repeated_word_is_caught_but_allowed_repeats_are_not() {
+        assert!(categories_for("the the petitioner submits").iter().any(|(c, _)| c == "Grammar"));
+        assert!(
+            categories_for("had had")
+                .iter()
+                .filter(|(c, _)| c == "Grammar")
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn possessive_proper_noun_is_not_a_typo() {
+        let issues = categories_for("Aggarwal's counsel and Rao-Trivedi's affidavit were filed.");
+        let hard: Vec<_> = issues
+            .iter()
+            .filter(|(c, _)| c == "Spelling")
+            .collect();
+        assert!(hard.is_empty(), "possessives flagged: {:?}", hard);
+    }
+
+    #[test]
+    fn unknown_term_severity_is_info_and_never_error() {
+        let result = run_local_grammar_lint("The petitioner filed a vakalatnama through Zyzzqw Qqwertz.");
+        for issue in &result {
+            if issue.category == "Unknown Term" {
+                assert_eq!(issue.severity, "info");
+                assert!(issue.suggestion.starts_with("No change"));
+            }
+            assert_ne!(issue.severity, "error", "linter must not emit errors");
+        }
+    }
+
+    #[test]
+    fn case_briefs_table_has_the_columns_save_case_brief_writes() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(super::ledger::SCHEMA).unwrap();
+        let cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(case_briefs)").unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            rows
+        };
+        for required in ["case_id", "brief", "updated_at", "revision", "updated_by_device"] {
+            assert!(cols.iter().any(|c| c == required), "missing column {required}: {cols:?}");
+        }
+    }
 }
