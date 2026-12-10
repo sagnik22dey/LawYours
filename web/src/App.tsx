@@ -1,3 +1,4 @@
+import { AppearanceControl } from "./appearance";
 import { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
 import { AdminPanel } from "./components/AdminPanel";
@@ -51,6 +52,7 @@ export function App() {
           </div>
 
           <div className="nav-links">
+            <AppearanceControl />
             <a href="/#features" className="btn btn-ghost" style={{ textDecoration: "none" }} onClick={navigateLanding}>
               Features
             </a>

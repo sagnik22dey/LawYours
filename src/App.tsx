@@ -1,3 +1,4 @@
+import { AppearanceControl } from "./appearance";
 import { Menu, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArgumentPrepView } from "./components/ArgumentPrepView";
@@ -546,6 +547,7 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <AppearanceControl />
             {isTauriRuntime() && (
               <button
                 type="button"
